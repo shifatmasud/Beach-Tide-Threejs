@@ -7,6 +7,8 @@ import {
   getBeachHeight,
   SHORELINE_GLSL,
   BEACH_LIGHT_UNIFORMS,
+  BEACH_SHADOW_UNIFORMS,
+  SAMPLE_BEACH_SHADOW_GLSL,
   COASTAL_NOISE_TEX,
   SUN_DIRECTION,
   WATER_LEVEL,
@@ -72,6 +74,7 @@ vec3 applyBeachHorizonHaze(vec3 col, vec3 worldPos, vec3 camPos, vec3 sunDir) {
 vec3 softHighlightCompress(vec3 c) {
   return max(c, vec3(0.0));
 }
+${SAMPLE_BEACH_SHADOW_GLSL}
 `;
 
 // =========================================================================
@@ -371,7 +374,9 @@ function createBeachSandMaterial() {
       vec3 sunCol = vec3(1.28, 0.84, 0.48);
       vec3 skyBounce = mix(vec3(0.34, 0.22, 0.24), vec3(0.52, 0.34, 0.32), clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
 
-      vec3 lit = albedo * (sunCol * (diffDirect * 0.72 + diffWrap * 0.24) + skyBounce * 0.42);
+      float sh = sampleBeachShadow(vWorldPos, N, sunDir);
+      float sandVis = mix(0.28, 1.0, sh);
+      vec3 lit = albedo * (sunCol * (diffDirect * 0.78 * sandVis + diffWrap * 0.20 * mix(0.55, 1.0, sh)) + skyBounce * 0.44);
 
       // Subtle dry-sand quartz micro-grain glints
       vec3 H = normalize(sunDir + V);
@@ -422,6 +427,10 @@ function createBeachSandMaterial() {
     uniforms: {
       uTime: BEACH_LIGHT_UNIFORMS.uTime,
       uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+      uShadowMap: BEACH_SHADOW_UNIFORMS.uShadowMap,
+      uShadowMatrix: BEACH_SHADOW_UNIFORMS.uShadowMatrix,
+      uShadowTexel: BEACH_SHADOW_UNIFORMS.uShadowTexel,
+      uHasShadow: BEACH_SHADOW_UNIFORMS.uHasShadow,
       uTideLevel: BEACH_LIGHT_UNIFORMS.uTideLevel,
       uWaveIntensity: BEACH_LIGHT_UNIFORMS.uWaveIntensity,
       uSunElevation: BEACH_LIGHT_UNIFORMS.uSunElevation,
@@ -721,7 +730,8 @@ function createPalmTrunkMaterial() {
       vec3 sunCol = vec3(1.22, 0.82, 0.46);
       vec3 skyAmb = vec3(0.32, 0.22, 0.22);
 
-      vec3 lit = albedo * (sunCol * (diff * 0.78 + wrap * 0.20) + skyAmb * 0.45);
+      float sh = sampleBeachShadow(vWorldPos, N, sunDir);
+      vec3 lit = albedo * (sunCol * (diff * 0.82 * mix(0.26, 1.0, sh) + wrap * 0.18 * mix(0.55, 1.0, sh)) + skyAmb * 0.46);
       // Warm golden rim on sun-facing edge
       vec3 V = normalize(cameraPosition - vWorldPos);
       float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2) * max(dot(V, -sunDir) * 0.5 + 0.5, 0.0);
@@ -738,6 +748,10 @@ function createPalmTrunkMaterial() {
     uniforms: {
       uTime: BEACH_LIGHT_UNIFORMS.uTime,
       uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+      uShadowMap: BEACH_SHADOW_UNIFORMS.uShadowMap,
+      uShadowMatrix: BEACH_SHADOW_UNIFORMS.uShadowMatrix,
+      uShadowTexel: BEACH_SHADOW_UNIFORMS.uShadowTexel,
+      uHasShadow: BEACH_SHADOW_UNIFORMS.uHasShadow,
     },
     vertexShader,
     fragmentShader,
@@ -836,8 +850,9 @@ function createPalmFrondMaterial() {
       vec3 H = normalize(sunDir + V);
       float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.16;
 
-      vec3 lit = albedo * (sunCol * (diff * 0.70 + wrap * 0.22) + skyAmb * 0.42) * crownAO
-               + sssCol * crownAO
+      float sh = sampleBeachShadow(vWorldPos, N, sunDir);
+      vec3 lit = albedo * (sunCol * (diff * 0.74 * mix(0.30, 1.0, sh) + wrap * 0.20 * mix(0.60, 1.0, sh)) + skyAmb * 0.44) * crownAO
+               + sssCol * mix(0.38, 1.0, sh) * crownAO
                + bounceCol
                + vec3(1.02, 0.88, 0.62) * spec * crownAO;
 
@@ -853,6 +868,10 @@ function createPalmFrondMaterial() {
     uniforms: {
       uTime: BEACH_LIGHT_UNIFORMS.uTime,
       uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+      uShadowMap: BEACH_SHADOW_UNIFORMS.uShadowMap,
+      uShadowMatrix: BEACH_SHADOW_UNIFORMS.uShadowMatrix,
+      uShadowTexel: BEACH_SHADOW_UNIFORMS.uShadowTexel,
+      uHasShadow: BEACH_SHADOW_UNIFORMS.uHasShadow,
       uBarkDiff: { value: SCANNED_PBR.barkDiff },
       uBarkNor:  { value: SCANNED_PBR.barkNor },
     },
@@ -1075,6 +1094,10 @@ function createShrubFoliageMaterial() {
     uniforms: {
       uTime: BEACH_LIGHT_UNIFORMS.uTime,
       uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+      uShadowMap: BEACH_SHADOW_UNIFORMS.uShadowMap,
+      uShadowMatrix: BEACH_SHADOW_UNIFORMS.uShadowMatrix,
+      uShadowTexel: BEACH_SHADOW_UNIFORMS.uShadowTexel,
+      uHasShadow: BEACH_SHADOW_UNIFORMS.uHasShadow,
     },
     vertexShader,
     fragmentShader,
@@ -1148,7 +1171,8 @@ function createBougainvilleaMaterial() {
 
       // Papery bougainvillea bract glow in golden sunlight
       float petalGlow = (0.30 + 0.70 * pow(clamp(dot(V, -sunDir), 0.0, 1.0), 2.2)) * 0.28;
-      vec3 lit = albedo * (sunCol * (diff * 0.72 + wrap * 0.30) + skyAmb * 0.48)
+      float sh = sampleBeachShadow(vWorldPos, N, sunDir);
+      vec3 lit = albedo * (sunCol * (diff * 0.76 * mix(0.28, 1.0, sh) + wrap * 0.26 * mix(0.55, 1.0, sh)) + skyAmb * 0.48)
                + vec3(1.00, 0.52, 0.62) * petalGlow;
 
       vec3 finalCol = applyBeachHorizonHaze(lit, vWorldPos, cameraPosition, sunDir);
@@ -1163,6 +1187,10 @@ function createBougainvilleaMaterial() {
     uniforms: {
       uTime: BEACH_LIGHT_UNIFORMS.uTime,
       uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+      uShadowMap: BEACH_SHADOW_UNIFORMS.uShadowMap,
+      uShadowMatrix: BEACH_SHADOW_UNIFORMS.uShadowMatrix,
+      uShadowTexel: BEACH_SHADOW_UNIFORMS.uShadowTexel,
+      uHasShadow: BEACH_SHADOW_UNIFORMS.uHasShadow,
       uBarkDiff: { value: SCANNED_PBR.barkDiff },
       uBarkNor:  { value: SCANNED_PBR.barkNor },
     },
@@ -1174,7 +1202,7 @@ function createBougainvilleaMaterial() {
 // =========================================================================
 // MAIN BUILDER: createBeachTerrainAndFoliage()
 // =========================================================================
-export function createBeachTerrainAndFoliage(isMobile = false) {
+export function createBeachTerrainAndFoliage(isMobile = false, onShadowsDirty = null) {
   const rand = mulberry32(20261209);
 
   const group = new THREE.Group();
@@ -1255,6 +1283,8 @@ export function createBeachTerrainAndFoliage(isMobile = false) {
   const trunkMat = createPalmTrunkMaterial();
   const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, palms.length);
   trunkMesh.name = 'PalmTrunks';
+  trunkMesh.castShadow = true;
+  trunkMesh.receiveShadow = true;
   trunkMesh.frustumCulled = false;
 
   const trunkMeta = new Float32Array(palms.length * 2);
@@ -1295,6 +1325,8 @@ export function createBeachTerrainAndFoliage(isMobile = false) {
   const frondMat = createPalmFrondMaterial();
   const frondMesh = new THREE.InstancedMesh(frondGeo, frondMat, totalFronds);
   frondMesh.name = 'PalmFronds';
+  frondMesh.castShadow = true;
+  frondMesh.receiveShadow = true;
   frondMesh.frustumCulled = false;
 
   const frondMeta = new Float32Array(totalFronds * 4);
@@ -1410,6 +1442,8 @@ export function createBeachTerrainAndFoliage(isMobile = false) {
   const FLOWER_COUNT = 110;
   const flowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, FLOWER_COUNT);
   flowerMesh.name = 'BougainvilleaFlowers';
+  flowerMesh.castShadow = true;
+  flowerMesh.receiveShadow = true;
   flowerMesh.frustumCulled = false;
 
   const flowerMeta = new Float32Array(FLOWER_COUNT * 2);
@@ -1459,6 +1493,10 @@ export function createBeachTerrainAndFoliage(isMobile = false) {
       uniforms: {
         uTime: BEACH_LIGHT_UNIFORMS.uTime,
         uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+      uShadowMap: BEACH_SHADOW_UNIFORMS.uShadowMap,
+      uShadowMatrix: BEACH_SHADOW_UNIFORMS.uShadowMatrix,
+      uShadowTexel: BEACH_SHADOW_UNIFORMS.uShadowTexel,
+      uHasShadow: BEACH_SHADOW_UNIFORMS.uHasShadow,
         uDiffMap: { value: diffTex },
         uNorMap:  { value: norTex },
       },
@@ -1521,8 +1559,9 @@ export function createBeachTerrainAndFoliage(isMobile = false) {
 
           // Warm golden-hour backlit leaf translucency + sand ground bounce!
           float sss = pow(clamp(dot(V, -sunDir), 0.0, 1.0), 2.6) * (0.35 + 0.65 * vHeight);
-          vec3 lit = albedo * (sunCol * (diff * 0.78 + wrap * 0.36) + skyAmb * 0.62) * ao
-                   + albedo * vec3(1.05, 0.92, 0.30) * sss * 0.75 * ao;
+          float sh = sampleBeachShadow(vWorldPos, N, sunDir);
+          vec3 lit = albedo * (sunCol * (diff * 0.84 * mix(0.25, 1.0, sh) + wrap * 0.32 * mix(0.55, 1.0, sh)) + skyAmb * 0.58) * ao
+                   + albedo * vec3(1.05, 0.92, 0.30) * sss * mix(0.30, 1.0, sh) * 0.75 * ao;
 
           fragColor = vec4(applyBeachHorizonHaze(lit, vWorldPos, cameraPosition, sunDir), 1.0);
         }
@@ -1547,6 +1586,10 @@ export function createBeachTerrainAndFoliage(isMobile = false) {
     const scannedFerns  = new THREE.InstancedMesh(fernGeo3D,  fernMat3D,  fernCount);
     scannedShrubs.name = 'PolyHavenScannedShrub03';
     scannedFerns.name  = 'PolyHavenScannedFern02';
+    scannedShrubs.castShadow = true;
+    scannedShrubs.receiveShadow = true;
+    scannedFerns.castShadow = true;
+    scannedFerns.receiveShadow = true;
     scannedShrubs.frustumCulled = false;
     scannedFerns.frustumCulled  = false;
 
@@ -1594,6 +1637,7 @@ export function createBeachTerrainAndFoliage(isMobile = false) {
     if (oldShrub) oldShrub.visible = false;
     palmGroup.add(scannedShrubs);
     palmGroup.add(scannedFerns);
+    if (typeof onShadowsDirty === "function") onShadowsDirty();
   }).catch((err) => console.warn('Scanned greenery load fallback:', err));
 
   return {
