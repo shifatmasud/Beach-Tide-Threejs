@@ -209,6 +209,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
     in float aBedY;
 
     uniform sampler2D uWaterSim;
+    uniform sampler2D uCoastalNoise;
     uniform vec4 uSimBounds;
     uniform mat4 uReflViewProj;
     uniform float uTime;
@@ -249,7 +250,14 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       vec2 shoreNormal = normalize(vec2(1.0, -slopeDxDz));
 
       // Combine offshore water level + surf waves + FFT swell
-      float oceanY = uTideLevel + surfOut.height + fftY;
+      // Passes 131-132: True 3D vertex deformation from multi-scale traveling water wave textures (uCoastalNoise)!
+      float texWaveMask = smoothstep(0.20, 3.2, surfOut.distFromEdge) * horizFade;
+      vec2 vCapUv1 = xz * 0.24 + vec2(-uTime * 0.07, uTime * 0.04);
+      vec2 vCapUv2 = xz * 0.58 + vec2(-uTime * 0.11, -uTime * 0.06);
+      float vC1 = texture(uCoastalNoise, vCapUv1).b - 0.5;
+      float vC2 = texture(uCoastalNoise, vCapUv2).b - 0.5;
+      float texDispY = (vC1 * 0.085 + vC2 * 0.038) * texWaveMask * clamp(uWaveIntensity, 0.4, 1.5);
+      float oceanY = uTideLevel + surfOut.height + fftY + texDispY;
 
       // Pass 63: 3D Volumetric Breaking Crest Mound + Raised 3D Swash Foam Pillow Lip!
       float foamLump = 0.55 + 0.45 * sin(xz.y * 0.65 + uTime * 1.1) * cos(d * 0.85 - uTime * 0.7);
@@ -433,10 +441,21 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       vec3 wCont   = sampleNoaaFftOcean(vWorldPos.xz, medWN);
       vec2 fftSlope = wCont.yz * 0.72 * smoothstep(-3.0, -24.0, d) * hFadeN;
 
-      // Pass 126: ZERO fake micro-ripple noise texture — 100% pure 3D shoaling + NOAA 2D FFT + GPGPU normals!
+      // Pass 133: Continuous sub-triangle normal locked 1:1 to the 3D vertex-deformed water wave textures!
+      float capMask = (1.0 - smoothstep(14.0, 72.0, dist)) * smoothstep(0.25, 3.2, distFromEdge);
+      vec2 capUv1 = vWorldPos.xz * 0.24 + vec2(-uTime * 0.07, uTime * 0.04);
+      vec2 capUv2 = vWorldPos.xz * 0.58 + vec2(-uTime * 0.11, -uTime * 0.06);
+      float c1  = texture(uCoastalNoise, capUv1).b;
+      float c1x = texture(uCoastalNoise, capUv1 + vec2(0.025, 0.0)).b;
+      float c1z = texture(uCoastalNoise, capUv1 + vec2(0.0, 0.025)).b;
+      float c2  = texture(uCoastalNoise, capUv2).b;
+      float c2x = texture(uCoastalNoise, capUv2 + vec2(0.03, 0.0)).b;
+      float c2z = texture(uCoastalNoise, capUv2 + vec2(0.0, 0.03)).b;
+      vec2 capSlope = (vec2(c1x - c1, c1z - c1) * 1.15 + vec2(c2x - c2, c2z - c2) * 0.55) * capMask;
+
       vec3 geoN = normalize(vGeoNormal);
       vec3 N = normalize(
-        geoN + vec3(-fftSlope.x + simN.x * 1.35, 0.0, -fftSlope.y + simN.y * 1.35)
+        geoN + vec3(-fftSlope.x - capSlope.x + simN.x * 1.35, 0.0, -fftSlope.y - capSlope.y + simN.y * 1.35)
       );
       vec3 V = normalize(cameraPosition - vWorldPos);
       vec3 L = normalize(uSunDir);
@@ -469,21 +488,40 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       // True linear HDR Snell-refracted real shore & seabed sand!
       vec3 submergedLinear = max(texture(uRefractMap, refrUV).rgb, vec3(0.0));
 
-      // Interactive GPGPU caustics ONLY when real ripples are active (zero fake static caustic noise!)
-      if (opticalDepth > 0.02 && opticalDepth < 3.4 && simEdgeFade > 0.05) {
-        float depthFade = smoothstep(0.02, 0.25, opticalDepth) * exp(-opticalDepth * 0.70);
-        float cVal = max(0.0, texture(uCausticsMap, clamp(vSimUv, vec2(0.02), vec2(0.98))).r - 0.18);
-        float gpgpuCaus = (cVal * 0.85) / (1.0 + cVal * 1.8) * simEdgeFade;
-        submergedLinear += vec3(0.85, 0.96, 0.94) * gpgpuCaus * 0.45 * depthFade;
+      // Pass 136: Sunlit dancing underwater caustics + Passes 115-119 luminous Caribbean aqua-turquoise optics!
+      if (opticalDepth > 0.02 && opticalDepth < 3.6 && dist < 58.0) {
+        float depthFade = smoothstep(0.02, 0.28, opticalDepth) * exp(-opticalDepth * 0.72) * (1.0 - smoothstep(24.0, 56.0, dist));
+        vec2 cUvA = vWorldPos.xz * 0.28 + vec2(-uTime * 0.055, uTime * 0.035) + N.xz * 0.14;
+        vec2 cUvB = vWorldPos.xz * 0.37 + vec2(-uTime * 0.042, -uTime * 0.048) - N.xz * 0.12;
+        float ambCaus = pow(texture(uCoastalNoise, cUvA).r * texture(uCoastalNoise, cUvB).r, 1.35) * 0.85;
+        float gpgpuCaus = 0.0;
+        if (simEdgeFade > 0.05) {
+          float cVal = max(0.0, texture(uCausticsMap, clamp(vSimUv, vec2(0.02), vec2(0.98))).r - 0.18);
+          gpgpuCaus = (cVal * 0.85) / (1.0 + cVal * 1.8) * simEdgeFade;
+        }
+        submergedLinear += vec3(0.68, 0.94, 0.88) * (ambCaus * 0.24 + gpgpuCaus * 0.44) * depthFade;
       }
 
-      // Pure physical seawater Beer-Lambert absorption (red absorbs fastest -> natural crystal-clear shore transitioning to aqua & deep blue!)
-      vec3 sigmaA = vec3(0.48, 0.145, 0.115);
+      // Passes 115-119 radiant Caribbean aqua-turquoise Beer-Lambert depth optics (see-through at shore -> glowing aqua -> deep cerulean!)
+      vec3 sigmaA = vec3(1.38, 0.165, 0.145);
       vec3 transmittance = exp(-effectivePath * sigmaA);
 
-      // Pure deep-water extinction floor (only visible in deep offshore water where seabed light has extinguished)
-      vec3 deepExtinction = vec3(0.008, 0.055, 0.125) * (0.65 + 0.35 * max(dot(N, L), 0.0));
-      vec3 refractedLinear = submergedLinear * transmittance + deepExtinction * (1.0 - transmittance);
+      vec3 shallowTurquoise = vec3(0.042, 0.48, 0.50);
+      vec3 midTealAqua      = vec3(0.020, 0.30, 0.42);
+      vec3 deepCoastalTeal  = vec3(0.015, 0.15, 0.34);
+
+      float midBlend  = smoothstep(0.55, 2.4, effectivePath);
+      float deepBlend = smoothstep(2.2, 6.0, effectivePath);
+      vec3 waterBodyLinear = mix(shallowTurquoise, midTealAqua, midBlend);
+      waterBodyLinear = mix(waterBodyLinear, deepCoastalTeal, deepBlend);
+      waterBodyLinear *= (0.74 + 0.40 * max(dot(N, L), 0.0));
+
+      // Luminous sunlit aqua backlit SSS inside elevated rolling wave crests!
+      float backLight = pow(clamp(dot(V, normalize(-L + N * 0.42)), 0.0, 1.0), 2.4);
+      float sssMask = surf.crestThin * (0.55 + 1.15 * backLight) * (1.0 - smoothstep(35.0, 105.0, dist));
+      vec3 sssGlow = vec3(0.045, 0.46, 0.44) * sssMask * 0.60;
+
+      vec3 refractedLinear = submergedLinear * transmittance + waterBodyLinear * (1.0 - transmittance) + sssGlow;
 
       // 3. DIELECTRIC FRESNEL REFLECTIONS & GOLDEN-HOUR SUN GLITTER
       float NoV = clamp(dot(N, V), 0.0, 1.0);
