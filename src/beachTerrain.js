@@ -343,15 +343,15 @@ function createBeachSandMaterial() {
       }
 
       // True LINEAR HDR Golden-Amber Sand (matches rich sunlit golden sand in reference!)
-      vec3 dryLight = vec3(0.93, 0.86, 0.73);
-      vec3 dryWarm  = vec3(0.82, 0.74, 0.60);
+      vec3 dryLight = vec3(0.92, 0.84, 0.68);
+      vec3 dryWarm  = vec3(0.82, 0.72, 0.54);
       vec3 dryAlbedo = mix(dryWarm, dryLight, clamp(nMacro.b * 0.72 + dryRipple * 0.28, 0.0, 1.0));
       float sandScanLuma = clamp(dot(scanSandC, vec3(0.33, 0.34, 0.33)), 0.35, 1.25);
       dryAlbedo *= (0.82 + 0.34 * sandScanLuma) * (0.94 + 0.12 * fineGrain);
 
       // Deep saturated glossy wet bronze-golden sand (#8e6844 -> linear)
-      vec3 dampAlbedo = mix(dryAlbedo, vec3(0.58, 0.50, 0.39), 0.52);
-      vec3 wetAlbedo  = vec3(0.42, 0.35, 0.27) * (0.95 + 0.10 * nMid.b);
+      vec3 dampAlbedo = mix(dryAlbedo, vec3(0.62, 0.50, 0.34), 0.56);
+      vec3 wetAlbedo  = vec3(0.48, 0.37, 0.24) * (0.94 + 0.12 * nMid.b);
 
       // Subtle shaded coastal berm & leaf-litter grounding under treeline (eliminates floating bush look!)
       float bermShadow = smoothstep(11.6, 15.8, d);
@@ -372,7 +372,7 @@ function createBeachSandMaterial() {
       float diffDirect = max(NdotL, 0.0);
       float diffWrap = clamp(NdotL * 0.50 + 0.50, 0.0, 1.0);
       vec3 sunCol = vec3(1.18, 1.12, 1.00);
-      vec3 skyBounce = mix(vec3(0.38, 0.50, 0.66), vec3(0.50, 0.64, 0.82), clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
+      vec3 skyBounce = mix(vec3(0.46, 0.48, 0.50), vec3(0.56, 0.58, 0.60), clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
 
       float sh = sampleBeachShadow(vWorldPos, N, sunDir);
       float sandVis = mix(0.28, 1.0, sh);
@@ -398,7 +398,9 @@ function createBeachSandMaterial() {
         float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 5.0);
 
         vec3 R = reflect(-V, wetN);
-        vec3 skyRefl = evalPastelSkyColor(R, sunDir);
+        vec3 rawSkyRefl = evalPastelSkyColor(R, sunDir);
+        float rLuma = dot(rawSkyRefl, vec3(0.299, 0.587, 0.114));
+        vec3 skyRefl = mix(vec3(rLuma * 1.02, rLuma * 1.00, rLuma * 0.96), rawSkyRefl, 0.22);
 
         // Tight glossy sun specular sheen across the wet swash strip
         vec3 wetH = normalize(sunDir + V);
@@ -406,7 +408,7 @@ function createBeachSandMaterial() {
         float wetSpecBroad = pow(max(dot(wetN, wetH), 0.0), 22.0) * 0.24;
         vec3 sunSheen = vec3(1.12, 0.89, 0.65) * (wetSpecTight + wetSpecBroad);
 
-        float reflStrength = clamp(glossMask * (0.04 + 0.74 * fresnel), 0.0, 0.56);
+        float reflStrength = clamp(glossMask * (0.02 + 0.42 * fresnel), 0.0, 0.26);
         lit = mix(lit, skyRefl, reflStrength) + sunSheen * glossMask;
       }
 
