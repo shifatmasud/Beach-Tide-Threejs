@@ -179,15 +179,15 @@ function initBeachTideScene() {
   const fftOcean = new NoaaFFTOcean(64, 92.0);
 
   // 1. Sky Dome, Pastel Pink-Gold Clouds, Distant Headland & Seabirds
-  const skyBeach = createBeachSkyAndHeadland();
+  const skyBeach = createBeachSkyAndHeadland(isMobileDev);
   scene.add(skyBeach.group);
 
   // 2. Curved Golden Sand Beach, Synchronized Wet-Sand Swash, Footprints, 3D Palms & Bougainvillea
-  const beachTerrain = createBeachTerrainAndFoliage();
+  const beachTerrain = createBeachTerrainAndFoliage(isMobileDev);
   scene.add(beachTerrain.group);
 
   // 3. Shoaling Breaking Surf Waves, Beer-Lambert Turquoise Optics & Multi-Layer Shorefoam
-  const beachOcean = createBeachOcean(SUN_DIRECTION, renderer, fftOcean);
+  const beachOcean = createBeachOcean(SUN_DIRECTION, renderer, fftOcean, isMobileDev);
   if (beachOcean.setRefractOnlyHide) {
     beachOcean.setRefractOnlyHide([skyBeach.group]);
   }
@@ -228,9 +228,56 @@ function initBeachTideScene() {
       in vec2 vUv;
       out vec4 fragColor;
 
-      vec3 acesFilm(vec3 x) {
-        const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
-        return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+      // Cinema-Grade RRT+ODT ACES Matrix + 3-Way Filmic Golden-Hour Color Grade (from Meadow-Lake + 35mm Film Polish)
+      vec3 applyBeachFilmicGrade(vec3 linCol, float exposure) {
+        vec3 col = max(linCol, vec3(0.0)) * exposure;
+        // True RRT+ODT ACES input/output matrices (richer shadow separation & highlight roll-off!)
+        const mat3 acesM1 = mat3(
+          0.59719, 0.07600, 0.02840,
+          0.35458, 0.90834, 0.13383,
+          0.04823, 0.01566, 0.83777
+        );
+        const mat3 acesM2 = mat3(
+           1.60475, -0.10208, -0.00327,
+          -0.53108,  1.10813, -0.07276,
+          -0.07367, -0.00605,  1.07602
+        );
+        vec3 av = acesM1 * col;
+        col = clamp(acesM2 * ((av * (av + 0.0245786) - 0.000090537) / (av * (0.983729 * av + 0.4329510) + 0.238081)), 0.0, 1.0);
+
+        // Smooth filmic gamma curve
+        vec3 cClamped = clamp(col, 0.0, 1.0);
+        col = mix(pow(cClamped, vec3(1.0 / 2.2)), cClamped, 0.06);
+
+        // 3-way Golden-Hour Filmic Split Toning:
+        //  - Shadows: subtle cool dusty lavender-rose lift
+        //  - Midtones: balanced golden warmth
+        //  - Highlights: creamy sunlit peach-apricot rolloff
+        float luma = dot(col, vec3(0.299, 0.587, 0.114));
+        vec3 shadowTint = vec3(0.96, 0.96, 1.05);
+        vec3 midTint    = vec3(1.00, 1.00, 1.01);
+        vec3 highTint   = vec3(1.03, 1.00, 0.96);
+        vec3 grade = mix(shadowTint, midTint, smoothstep(0.05, 0.48, luma));
+        grade = mix(grade, highTint, smoothstep(0.48, 0.90, luma));
+        col *= grade;
+
+        // Luminance-weighted vibrance + natural green-channel rolloff (eliminates synthetic plastic greens!)
+        float maxC = max(col.r, max(col.g, col.b));
+        float minC = min(col.r, min(col.g, col.b));
+        float sat = (maxC - minC) / max(maxC, 0.001);
+        float gLuma = dot(col, vec3(0.299, 0.587, 0.114));
+        float vibBoost = 0.085 * (1.0 - sat) * (1.0 - smoothstep(0.76, 0.98, gLuma));
+        col = mix(vec3(gLuma), col, 1.0 + vibBoost);
+
+        float greenExcess = max(0.0, col.g - max(col.r, col.b));
+        float greenRoll = clamp(greenExcess * 0.72, 0.0, 0.24);
+        col = mix(col, vec3(gLuma) * vec3(1.03, 0.99, 0.95), greenRoll);
+        col.g -= greenExcess * 0.075;
+
+        // Subtle lifted filmic blacks + gentle cinema S-curve contrast
+        col = mix(col + vec3(0.022, 0.018, 0.026), col, smoothstep(0.0, 0.30, gLuma));
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.09);
+        return clamp(col, 0.0, 1.0);
       }
 
       void main() {
@@ -259,23 +306,22 @@ function initBeachTideScene() {
         float lB = dot(rgbB, lumaW);
         vec3 col = (lB < lMin || lB > lMax) ? rgbA : rgbB;
 
-        // Subtle warm golden bloom on bright sky sun glow & sunlit foam highlights
+        // Warm filmic halation bloom on bright sun glow & sunlit volumetric foam crests
         vec3 blur = (rgbNW + rgbNE + rgbSW + rgbSE) * 0.25;
         float bLuma = dot(blur, lumaW);
-        vec3 bloom = max(blur - vec3(0.88), vec3(0.0)) * smoothstep(0.85, 1.55, bLuma);
-        col += bloom * 0.18;
+        vec3 bloom = max(blur - vec3(0.84), vec3(0.0)) * smoothstep(0.82, 1.50, bLuma);
+        col += bloom * vec3(1.12, 0.94, 0.80) * 0.20;
 
-        // Filmic ACES tone mapping + subtle golden-hour warmth & saturation polish
-        col = acesFilm(col * uExposure);
-        // Gentle S-curve micro-contrast in linear before sRGB encode
-        col = mix(col, col * col * (3.0 - 2.0 * col), 0.12);
-        // Convert linear -> sRGB
-        col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
-        // Subtle vignette
+        // Apply full RRT+ODT ACES Filmic Color Grade
+        col = applyBeachFilmicGrade(col, uExposure * 1.06);
+
+        // Subtle cinema vignette + 35mm IGN micro-dither (eliminates 8-bit sky banding!)
         vec2 q = vUv - 0.5;
         col *= 1.0 - dot(q, q) * 0.14;
+        float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        col += grain * 0.008;
 
-        fragColor = vec4(col, 1.0);
+        fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }
     `,
   });
@@ -537,7 +583,7 @@ function initBeachTideScene() {
     }
 
     fftOcean.update(elapsed);
-    skyBeach.update(elapsed);
+    skyBeach.update(elapsed, renderer);
     beachTerrain.update(elapsed);
     beachOcean.update(renderer, scene, camera, elapsed, dt, SUN_DIRECTION);
     audio.updateSurfCycle(elapsed);
