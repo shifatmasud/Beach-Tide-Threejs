@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SCANNED_PBR, loadScannedGeometry } from './scannedAssets.js';
 import {
   getShorelineX,
   getShoreSignedDist,
@@ -77,9 +78,9 @@ vec3 softHighlightCompress(vec3 c) {
 // 1. CURVED GOLDEN SAND BEACH & SUBMERGED SEABED GEOMETRY (120 x 120)
 // Non-linearly focused along the curved shoreline & foreground beach
 // =========================================================================
-function buildBeachTerrainGeometry() {
-  const segX = 120;
-  const segZ = 120;
+function buildBeachTerrainGeometry(isMobile = false) {
+  const segX = isMobile ? 88 : 120;
+  const segZ = isMobile ? 88 : 120;
   const xMin = -90.0;
   const xMax = 70.0;
   const zNear = 52.0;
@@ -186,6 +187,8 @@ function createBeachSandMaterial() {
     uniform float uWaveIntensity;
     uniform float uSunElevation;
     uniform sampler2D uNoiseTex;
+    uniform sampler2D uSandDiff;
+    uniform sampler2D uSandNor;
 
     in vec3 vWorldPos;
     in vec3 vWorldNormal;
@@ -266,8 +269,8 @@ function createBeachSandMaterial() {
       float sdf = smin(dHeel, dBall, 0.036);
 
       // Smooth bowl depression inside (< 0) + subtle raised pushed-sand rim outside (0..0.05)
-      float cavity = smoothstep(0.012, -0.062, sdf);
-      float rim = exp(-pow((sdf - 0.028) / 0.026, 2.0)) * 0.52;
+      float cavity = smoothstep(0.020, -0.075, sdf);
+      float rim = exp(-pow((sdf - 0.032) / 0.034, 2.0)) * 0.26;
       float height = (-cavity + rim) * rangeFade;
       return vec2(height, cavity * rangeFade);
     }
@@ -291,6 +294,11 @@ function createBeachSandMaterial() {
       vec4 nMid = texture(uNoiseTex, vWorldPos.xz * 0.22);
       vec4 nGrain1 = texture(uNoiseTex, vWorldPos.xz * 2.35);
       vec4 nGrain2 = texture(uNoiseTex, vWorldPos.xz * 6.10);
+      // Real CC0 Poly Haven coast_sand_02 PBR diffuse & normal scan (2-scale non-tiling blend!)
+      vec2 sUv1 = vWorldPos.xz * 0.34;
+      vec2 sUv2 = vWorldPos.xz * 0.13 + vec2(0.37, 0.61);
+      vec3 scanSandC = mix(texture(uSandDiff, sUv1).rgb, texture(uSandDiff, sUv2).rgb, 0.45);
+      vec3 scanSandN = mix(texture(uSandNor, sUv1).xyz, texture(uSandNor, sUv2).xyz, 0.42) * 2.0 - 1.0;
 
       float grainFade = 1.0 - smoothstep(8.0, 48.0, distCam);
       float fineGrain = mix(0.5, (nGrain1.a * 0.58 + nGrain2.a * 0.42), grainFade);
@@ -305,7 +313,7 @@ function createBeachSandMaterial() {
       // Micro-grain bump on dry sand (smoothed out by water film in wet zone)
       float dryMask = 1.0 - wetness * 0.88;
       vec2 grainGrad = vec2(nGrain1.a - 0.5, nGrain2.a - 0.5) * 0.095 * grainFade * dryMask;
-      N = normalize(N + vec3(grainGrad.x, 0.0, grainGrad.y));
+      N = normalize(N + vec3(grainGrad.x + scanSandN.x * 0.14 * grainFade * dryMask, 0.0, grainGrad.y + scanSandN.y * 0.14 * grainFade * dryMask));
 
       // Subtle seabed ripple normal for underwater sandbar shimmer
       if (submerged > 0.01) {
@@ -332,14 +340,15 @@ function createBeachSandMaterial() {
       }
 
       // True LINEAR HDR Golden-Amber Sand (matches rich sunlit golden sand in reference!)
-      vec3 dryLight = vec3(0.78, 0.61, 0.38);
-      vec3 dryWarm  = vec3(0.66, 0.49, 0.29);
+      vec3 dryLight = vec3(0.86, 0.72, 0.50);
+      vec3 dryWarm  = vec3(0.75, 0.60, 0.40);
       vec3 dryAlbedo = mix(dryWarm, dryLight, clamp(nMacro.b * 0.72 + dryRipple * 0.28, 0.0, 1.0));
-      dryAlbedo *= (0.93 + 0.14 * fineGrain);
+      float sandScanLuma = clamp(dot(scanSandC, vec3(0.33, 0.34, 0.33)), 0.35, 1.25);
+      dryAlbedo *= (0.82 + 0.34 * sandScanLuma) * (0.94 + 0.12 * fineGrain);
 
       // Deep saturated glossy wet bronze-golden sand (#8e6844 -> linear)
-      vec3 dampAlbedo = mix(dryAlbedo, vec3(0.38, 0.27, 0.18), 0.58);
-      vec3 wetAlbedo  = vec3(0.18, 0.135, 0.11) * (0.93 + 0.14 * nMid.b);
+      vec3 dampAlbedo = mix(dryAlbedo, vec3(0.48, 0.37, 0.26), 0.55);
+      vec3 wetAlbedo  = vec3(0.32, 0.24, 0.18) * (0.95 + 0.10 * nMid.b);
 
       // Subtle shaded coastal berm & leaf-litter grounding under treeline (eliminates floating bush look!)
       float bermShadow = smoothstep(11.6, 15.8, d);
@@ -348,7 +357,7 @@ function createBeachSandMaterial() {
       albedo = mix(albedo, wetAlbedo, wetness);
 
       // Rich sculpted footprint cavity shadow & sunlit warm sand rim
-      albedo = mix(albedo, albedo * vec3(0.68, 0.62, 0.54), fpCavity * 0.62);
+      albedo = mix(albedo, albedo * vec3(0.74, 0.69, 0.61), fpCavity * 0.55);
       albedo += vec3(0.11, 0.068, 0.032) * fpRimLight;
 
       // Submerged seabed: luminous golden-cream sand ripples so shallow turquoise glows emerald-aqua!
@@ -376,7 +385,7 @@ function createBeachSandMaterial() {
       if (glossMask > 0.005) {
         // Water film smooths normal while retaining subtle shallow swash ripples
         vec3 wetN = normalize(mix(N, normalize(vWorldNormal), 0.78));
-        float filmRip = (nMid.r - 0.5) * 0.022;
+        float filmRip = (nMid.b - 0.5) * 0.014;
         wetN = normalize(wetN + vec3(filmRip, 0.0, filmRip * 0.7));
 
         float NdotV = max(dot(wetN, V), 0.0);
@@ -417,6 +426,8 @@ function createBeachSandMaterial() {
       uWaveIntensity: BEACH_LIGHT_UNIFORMS.uWaveIntensity,
       uSunElevation: BEACH_LIGHT_UNIFORMS.uSunElevation,
       uNoiseTex: { value: COASTAL_NOISE_TEX },
+      uSandDiff: { value: SCANNED_PBR.sandDiff },
+      uSandNor:  { value: SCANNED_PBR.sandNor },
     },
     vertexShader,
     fragmentShader,
@@ -668,6 +679,8 @@ function createPalmTrunkMaterial() {
     precision highp float;
 
     uniform vec3 uSunDir;
+    uniform sampler2D uBarkDiff;
+    uniform sampler2D uBarkNor;
 
     in vec3 vWorldPos;
     in vec3 vWorldNormal;
@@ -681,6 +694,12 @@ function createPalmTrunkMaterial() {
       vec3 sunDir = normalize(uSunDir);
       vec3 N = normalize(vWorldNormal);
 
+      // Real CC0 Poly Haven bark_brown_01 PBR diffuse & normal scan!
+      vec2 bUv = vec2(vUv.x * 2.0, vUv.y * 6.0);
+      vec3 barkScanC = max(texture(uBarkDiff, bUv).rgb, vec3(0.04));
+      vec3 barkScanN = texture(uBarkNor, bUv).xyz * 2.0 - 1.0;
+      N = normalize(N + vec3(barkScanN.x * 0.22, barkScanN.y * 0.22, barkScanN.x * 0.15));
+
       // Ringed coconut palm bark leaf-scar bands
       float ringCoord = vUv.y * 34.0 + sin(vUv.x * 6.28318) * 0.25;
       float ring = sin(ringCoord * 6.28318);
@@ -691,7 +710,7 @@ function createPalmTrunkMaterial() {
 
       vec3 barkDark  = vec3(0.082, 0.058, 0.042);
       vec3 barkLight = vec3(0.118, 0.086, 0.064);
-      vec3 albedo = mix(barkDark, barkLight, ringRidge * 0.26 + vColorVar * 0.28);
+      vec3 albedo = mix(barkDark, barkLight, ringRidge * 0.24 + vColorVar * 0.26) * (0.62 + 1.15 * barkScanC);
       // Darker shaded crown neck & subtle sand-dust warm base
       albedo *= mix(0.86, 1.0, smoothstep(0.0, 0.16, vUv.y));
       albedo *= mix(1.0, 0.72, smoothstep(0.86, 1.0, vUv.y));
@@ -785,9 +804,9 @@ function createPalmFrondMaterial() {
       if (!gl_FrontFacing) N = -N;
 
       // Warm golden-olive palm green (#4d6b2a to #8ca33e)
-      vec3 oliveDeep = vec3(0.040, 0.088, 0.018);
-      vec3 oliveGold = vec3(0.135, 0.205, 0.034);
-      vec3 tipWarm   = vec3(0.240, 0.275, 0.052);
+      vec3 oliveDeep = vec3(0.062, 0.125, 0.024);
+      vec3 oliveGold = vec3(0.195, 0.275, 0.048);
+      vec3 tipWarm   = vec3(0.340, 0.365, 0.078);
 
       float tipFactor = clamp(vUv.x * 0.65 + vUv.y * 0.45, 0.0, 1.0);
       vec3 albedo = mix(oliveDeep, oliveGold, clamp(tipFactor + (vTint - 0.5) * 0.35, 0.0, 1.0));
@@ -834,6 +853,8 @@ function createPalmFrondMaterial() {
     uniforms: {
       uTime: BEACH_LIGHT_UNIFORMS.uTime,
       uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+      uBarkDiff: { value: SCANNED_PBR.barkDiff },
+      uBarkNor:  { value: SCANNED_PBR.barkNor },
     },
     vertexShader,
     fragmentShader,
@@ -1142,6 +1163,8 @@ function createBougainvilleaMaterial() {
     uniforms: {
       uTime: BEACH_LIGHT_UNIFORMS.uTime,
       uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+      uBarkDiff: { value: SCANNED_PBR.barkDiff },
+      uBarkNor:  { value: SCANNED_PBR.barkNor },
     },
     vertexShader,
     fragmentShader,
@@ -1151,14 +1174,14 @@ function createBougainvilleaMaterial() {
 // =========================================================================
 // MAIN BUILDER: createBeachTerrainAndFoliage()
 // =========================================================================
-export function createBeachTerrainAndFoliage() {
+export function createBeachTerrainAndFoliage(isMobile = false) {
   const rand = mulberry32(20261209);
 
   const group = new THREE.Group();
   group.name = 'BeachTerrainAndFoliage';
 
   // --- 1. Curved Golden Sand Beach & Submerged Seabed (1 draw call) ---
-  const sandGeo = buildBeachTerrainGeometry();
+  const sandGeo = buildBeachTerrainGeometry(isMobile);
   const sandMat = createBeachSandMaterial();
   const sandMesh = new THREE.Mesh(sandGeo, sandMat);
   sandMesh.name = 'GoldenSandBeach';
@@ -1423,6 +1446,155 @@ export function createBeachTerrainAndFoliage() {
       BEACH_LIGHT_UNIFORMS.uTime.value = time;
     }
   }
+
+  // =========================================================================
+  // PASSES 67-70: REAL CC0 POLY HAVEN 3D SCANNED GREENERY (shrub_03 + fern_02)
+  // Replaces procedural spiky shrub cards with real photoscanned 3D botanical
+  // geometry + real scanned diffuse/normal PBR maps, mobile-budgeted for >= 20% headroom!
+  // =========================================================================
+  function createScannedBotanicalMat(diffTex, norTex, tintDark, tintLight) {
+    return new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: BEACH_LIGHT_UNIFORMS.uTime,
+        uSunDir: BEACH_LIGHT_UNIFORMS.uSunDir,
+        uDiffMap: { value: diffTex },
+        uNorMap:  { value: norTex },
+      },
+      vertexShader: /* glsl */ `
+        in vec2 aPlantMeta;
+        uniform float uTime;
+        out vec3 vWorldPos;
+        out vec3 vWorldNormal;
+        out vec2 vUv;
+        out float vHeight;
+        out float vVar;
+        void main() {
+          vUv = uv;
+          vHeight = clamp(position.y, 0.0, 1.0);
+          vVar = aPlantMeta.y;
+          vec3 p = position;
+          float sway = sin(uTime * 1.45 + aPlantMeta.x + p.x * 2.5) * 0.035 * vHeight * vHeight;
+          p.x += sway;
+          p.z += cos(uTime * 1.15 + aPlantMeta.x) * 0.025 * vHeight * vHeight;
+          vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
+          vWorldPos = wp.xyz;
+          // Blend per-leaf scanned normal with outward canopy dome normal for lush cohesive volume lighting!
+          vec3 domeN = normalize(vec3(p.x * 0.9, p.y + 0.65, p.z * 0.9));
+          vec3 blendedN = normalize(mix(normal, domeN, 0.42));
+          vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * blendedN);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        uniform vec3 uSunDir;
+        uniform sampler2D uDiffMap;
+        uniform sampler2D uNorMap;
+        in vec3 vWorldPos;
+        in vec3 vWorldNormal;
+        in vec2 vUv;
+        in float vHeight;
+        in float vVar;
+        out vec4 fragColor;
+        ${HORIZON_HAZE_GLSL}
+        void main() {
+          vec3 sunDir = normalize(uSunDir);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 N = normalize(vWorldNormal);
+          if (!gl_FrontFacing) N = -N;
+
+          vec3 scanDiff = max(texture(uDiffMap, vUv).rgb, vec3(0.04));
+          vec3 scanNor  = texture(uNorMap, vUv).xyz * 2.0 - 1.0;
+          N = normalize(N + vec3(scanNor.x * 0.25, scanNor.y * 0.18, scanNor.x * 0.20));
+
+          vec3 tint = mix(${tintDark}, ${tintLight}, clamp(vHeight * 0.65 + vVar * 0.35, 0.0, 1.0));
+          vec3 albedo = mix(scanDiff, scanDiff * tint, 0.40) * 2.10;
+          float ao = mix(0.55, 1.0, smoothstep(0.0, 0.50, vHeight));
+
+          float NdotL = dot(N, sunDir);
+          float diff = max(NdotL, 0.0);
+          float wrap = clamp(NdotL * 0.5 + 0.5, 0.0, 1.0);
+          vec3 sunCol = vec3(1.25, 0.84, 0.46);
+          vec3 skyAmb = vec3(0.32, 0.24, 0.26);
+
+          // Warm golden-hour backlit leaf translucency + sand ground bounce!
+          float sss = pow(clamp(dot(V, -sunDir), 0.0, 1.0), 2.6) * (0.35 + 0.65 * vHeight);
+          vec3 lit = albedo * (sunCol * (diff * 0.78 + wrap * 0.36) + skyAmb * 0.62) * ao
+                   + albedo * vec3(1.05, 0.92, 0.30) * sss * 0.75 * ao;
+
+          fragColor = vec4(applyBeachHorizonHaze(lit, vWorldPos, cameraPosition, sunDir), 1.0);
+        }
+      `,
+    });
+  }
+
+  // Hide old procedural shrubMesh once real scanned 3D Poly Haven shrub_03 + fern_02 load (~12ms async inflate!)
+  Promise.all([loadScannedGeometry('shrub_03'), loadScannedGeometry('fern_02')]).then(([shrubGeo3D, fernGeo3D]) => {
+    const shrubCount = isMobile ? 22 : 44;
+    const fernCount  = isMobile ? 26 : 48;
+
+    const shrubMat3D = createScannedBotanicalMat(SCANNED_PBR.shrubDiff, SCANNED_PBR.shrubNor, 'vec3(0.45, 0.65, 0.32)', 'vec3(0.95, 1.15, 0.52)');
+    const fernMat3D  = createScannedBotanicalMat(SCANNED_PBR.fernDiff,  SCANNED_PBR.fernNor,  'vec3(0.38, 0.58, 0.26)', 'vec3(0.88, 1.08, 0.46)');
+
+    const sMeta = new Float32Array(shrubCount * 2);
+    const fMeta = new Float32Array(fernCount * 2);
+    shrubGeo3D.setAttribute('aPlantMeta', new THREE.InstancedBufferAttribute(sMeta, 2));
+    fernGeo3D.setAttribute('aPlantMeta', new THREE.InstancedBufferAttribute(fMeta, 2));
+
+    const scannedShrubs = new THREE.InstancedMesh(shrubGeo3D, shrubMat3D, shrubCount);
+    const scannedFerns  = new THREE.InstancedMesh(fernGeo3D,  fernMat3D,  fernCount);
+    scannedShrubs.name = 'PolyHavenScannedShrub03';
+    scannedFerns.name  = 'PolyHavenScannedFern02';
+    scannedShrubs.frustumCulled = false;
+    scannedFerns.frustumCulled  = false;
+
+    const dObj = new THREE.Object3D();
+    for (let i = 0; i < shrubCount; i++) {
+      const t = i / Math.max(1, shrubCount - 1);
+      const z = 14.5 - t * 126.0 + Math.sin(i * 12.7) * 1.2;
+      const d = 13.2 + (Math.abs(Math.sin(i * 31.3)) * 8.2);
+      const x = getShorelineX(z) + d;
+      const y = getBeachHeight(x, z) - 0.14; // Rooted below sand berm!
+      const sc = 1.65 + (Math.abs(Math.cos(i * 19.1)) * 1.35);
+      dObj.position.set(x, y, z);
+      dObj.rotation.set(0, (i * 2.39996) % 6.283, 0);
+      dObj.scale.set(sc * 1.35, sc, sc * 1.35);
+      dObj.updateMatrix();
+      scannedShrubs.setMatrixAt(i, dObj.matrix);
+      sMeta[i * 2] = i * 1.37;
+      sMeta[i * 2 + 1] = Math.abs(Math.sin(i * 7.3));
+    }
+    scannedShrubs.instanceMatrix.needsUpdate = true;
+    scannedShrubs.matrixAutoUpdate = false;
+    scannedShrubs.updateMatrix();
+
+    for (let i = 0; i < fernCount; i++) {
+      const t = i / Math.max(1, fernCount - 1);
+      const z = 14.0 - t * 124.0 + Math.cos(i * 17.9) * 1.2;
+      const d = 12.8 + (Math.abs(Math.cos(i * 23.7)) * 7.5);
+      const x = getShorelineX(z) + d;
+      const y = getBeachHeight(x, z) - 0.10;
+      const sc = 1.15 + (Math.abs(Math.sin(i * 13.7)) * 1.05);
+      dObj.position.set(x, y, z);
+      dObj.rotation.set(0, (i * 1.61803) % 6.283, 0);
+      dObj.scale.set(sc * 1.15, sc, sc * 1.15);
+      dObj.updateMatrix();
+      scannedFerns.setMatrixAt(i, dObj.matrix);
+      fMeta[i * 2] = i * 1.71;
+      fMeta[i * 2 + 1] = Math.abs(Math.cos(i * 9.1));
+    }
+    scannedFerns.instanceMatrix.needsUpdate = true;
+    scannedFerns.matrixAutoUpdate = false;
+    scannedFerns.updateMatrix();
+
+    // Hide procedural spiky shrubMesh and mount real scanned 3D Poly Haven greenery!
+    const oldShrub = group.getObjectByName('CoastalShrubs') || palmGroup.getObjectByName('CoastalShrubs');
+    if (oldShrub) oldShrub.visible = false;
+    palmGroup.add(scannedShrubs);
+    palmGroup.add(scannedFerns);
+  }).catch((err) => console.warn('Scanned greenery load fallback:', err));
 
   return {
     group,
