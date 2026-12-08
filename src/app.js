@@ -5,6 +5,7 @@ import {
   SUN_DIRECTION,
   DEFAULT_EXPOSURE,
   BEACH_LIGHT_UNIFORMS,
+  BEACH_SHADOW_UNIFORMS,
   applyTextureAnisotropy,
 } from './assets.js';
 import { NoaaFFTOcean } from './fftOcean.js';
@@ -149,7 +150,10 @@ function initBeachTideScene() {
   renderer.setSize(width, height);
   renderer.toneMapping = THREE.NoToneMapping; // Handled cleanly once in postMat ACES filmic pass!
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = false;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.BasicShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -182,8 +186,31 @@ function initBeachTideScene() {
   const skyBeach = createBeachSkyAndHeadland(isMobileDev);
   scene.add(skyBeach.group);
 
-  // 2. Curved Golden Sand Beach, Synchronized Wet-Sand Swash, Footprints, 3D Palms & Bougainvillea
-  const beachTerrain = createBeachTerrainAndFoliage(isMobileDev);
+  // Static/On-Demand Sun Shadow Light (baked once at startup + once when scanned 3D greenery mounts -> 0 per-frame shadow passes!)
+  const shadowSize = isMobileDev ? 512 : 1024;
+  const sunShadowLight = new THREE.DirectionalLight('#ffdfba', 1.0);
+  sunShadowLight.position.set(16.0, 0.0, -24.0).addScaledVector(SUN_DIRECTION, 85.0);
+  sunShadowLight.target.position.set(16.0, 0.0, -24.0);
+  sunShadowLight.castShadow = true;
+  sunShadowLight.shadow.mapSize.set(shadowSize, shadowSize);
+  Object.assign(sunShadowLight.shadow.camera, {
+    left: -58, right: 58, top: 64, bottom: -64, near: 10, far: 175,
+  });
+  scene.add(sunShadowLight);
+  scene.add(sunShadowLight.target);
+  BEACH_SHADOW_UNIFORMS.uShadowTexel.value.set(1.0 / shadowSize, 1.0 / shadowSize);
+
+  let shadowDirty = true;
+  function syncStaticShadowUniforms() {
+    if (sunShadowLight.shadow && sunShadowLight.shadow.map) {
+      BEACH_SHADOW_UNIFORMS.uShadowMap.value = sunShadowLight.shadow.map.texture;
+      BEACH_SHADOW_UNIFORMS.uShadowMatrix.value.copy(sunShadowLight.shadow.matrix);
+      BEACH_SHADOW_UNIFORMS.uHasShadow.value = 1.0;
+    }
+  }
+
+  // 2. Curved Golden Sand Beach, Synchronized Wet-Sand Swash, Footprints, 3D Palms & Real Scanned Greenery
+  const beachTerrain = createBeachTerrainAndFoliage(isMobileDev, () => { shadowDirty = true; });
   scene.add(beachTerrain.group);
 
   // 3. Shoaling Breaking Surf Waves, Beer-Lambert Turquoise Optics & Multi-Layer Shorefoam
@@ -588,8 +615,15 @@ function initBeachTideScene() {
     beachOcean.update(renderer, scene, camera, elapsed, dt, SUN_DIRECTION);
     audio.updateSurfCycle(elapsed);
 
+    if (shadowDirty) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowDirty = false;
+    }
     renderer.setRenderTarget(postRT);
     renderer.render(scene, camera);
+    if (BEACH_SHADOW_UNIFORMS.uHasShadow.value < 0.5 || sunShadowLight.shadow.map) {
+      syncStaticShadowUniforms();
+    }
     lastMainCalls = renderer.info.render.calls;
     lastMainTris = renderer.info.render.triangles;
     renderer.setRenderTarget(null);

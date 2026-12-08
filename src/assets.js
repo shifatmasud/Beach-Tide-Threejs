@@ -244,3 +244,45 @@ export function applyTextureAnisotropy(maxAniso) {
   const a = Math.min(8, Math.max(1, maxAniso || 1));
   COASTAL_NOISE_TEX.anisotropy = a;
 }
+
+// =========================================================================
+// PASSES 95-102: STATIC ON-DEMAND SHADOW MAP UNIFORMS & 5-TAP PCF SAMPLER
+// Rendered ONCE after scanned 3D greenery mounts (0 per-frame shadow passes!)
+// =========================================================================
+export const BEACH_SHADOW_UNIFORMS = {
+  uShadowMap: { value: null },
+  uShadowMatrix: { value: new THREE.Matrix4() },
+  uShadowTexel: { value: new THREE.Vector2(1.0 / 1024.0, 1.0 / 1024.0) },
+  uHasShadow: { value: 0.0 },
+};
+
+export const SAMPLE_BEACH_SHADOW_GLSL = /* glsl */ `
+uniform sampler2D uShadowMap;
+uniform mat4 uShadowMatrix;
+uniform vec2 uShadowTexel;
+uniform float uHasShadow;
+
+float sampleBeachShadow(vec3 worldPos, vec3 N, vec3 sunDir) {
+  if (uHasShadow < 0.5) return 1.0;
+  float normalBias = 0.08 + 0.14 * (1.0 - max(dot(N, sunDir), 0.0));
+  vec4 sc = uShadowMatrix * vec4(worldPos + N * normalBias, 1.0);
+  vec3 proj = sc.xyz / max(sc.w, 1e-5);
+  if (proj.x < 0.005 || proj.x > 0.995 || proj.y < 0.005 || proj.y > 0.995 || proj.z > 0.999) {
+    return 1.0;
+  }
+  float curZ = proj.z - 0.0012;
+  // 9-tap soft PCF kernel with smooth penumbra for silky dappled golden-hour palm & plant shadows!
+  float s = 0.0;
+  vec2 o = uShadowTexel * 1.95;
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      s += step(curZ, texture(uShadowMap, proj.xy + vec2(float(dx), float(dy)) * o).r);
+    }
+  }
+  float vis = s / 9.0;
+  // Soft fade near shadow frustum edges so there is never a hard cutoff line
+  float edge = smoothstep(0.005, 0.06, proj.x) * smoothstep(0.995, 0.94, proj.x)
+             * smoothstep(0.005, 0.06, proj.y) * smoothstep(0.995, 0.94, proj.y);
+  return mix(1.0, vis, edge);
+}
+`;
