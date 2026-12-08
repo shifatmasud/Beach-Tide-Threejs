@@ -209,6 +209,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
     in float aBedY;
 
     uniform sampler2D uWaterSim;
+    uniform sampler2D uCoastalNoise;
     uniform vec4 uSimBounds;
     uniform mat4 uReflViewProj;
     uniform float uTime;
@@ -249,7 +250,14 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       vec2 shoreNormal = normalize(vec2(1.0, -slopeDxDz));
 
       // Combine offshore water level + surf waves + FFT swell
-      float oceanY = uTideLevel + surfOut.height + fftY;
+      // Passes 131-132: True 3D vertex deformation from multi-scale traveling water wave textures (uCoastalNoise)!
+      float texWaveMask = smoothstep(0.20, 3.2, surfOut.distFromEdge) * horizFade;
+      vec2 vCapUv1 = xz * 0.24 + vec2(-uTime * 0.07, uTime * 0.04);
+      vec2 vCapUv2 = xz * 0.58 + vec2(-uTime * 0.11, -uTime * 0.06);
+      float vC1 = texture(uCoastalNoise, vCapUv1).b - 0.5;
+      float vC2 = texture(uCoastalNoise, vCapUv2).b - 0.5;
+      float texDispY = (vC1 * 0.085 + vC2 * 0.038) * texWaveMask * clamp(uWaveIntensity, 0.4, 1.5);
+      float oceanY = uTideLevel + surfOut.height + fftY + texDispY;
 
       // Pass 63: 3D Volumetric Breaking Crest Mound + Raised 3D Swash Foam Pillow Lip!
       float foamLump = 0.55 + 0.45 * sin(xz.y * 0.65 + uTime * 1.1) * cos(d * 0.85 - uTime * 0.7);
@@ -433,14 +441,14 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       vec3 wCont   = sampleNoaaFftOcean(vWorldPos.xz, medWN);
       vec2 fftSlope = wCont.yz * 0.72 * smoothstep(-3.0, -24.0, d) * hFadeN;
 
-      // Fine wind-driven capillary ripples from COASTAL_NOISE_TEX (damped on glassy swash sheet)
-      float capMask = (1.0 - smoothstep(14.0, 68.0, dist)) * smoothstep(0.35, 3.2, distFromEdge);
+      // Pass 133: Continuous sub-triangle normal locked 1:1 to the 3D vertex-deformed water wave textures!
+      float capMask = (1.0 - smoothstep(14.0, 72.0, dist)) * smoothstep(0.25, 3.2, distFromEdge);
       vec2 capUv1 = vWorldPos.xz * 0.24 + vec2(-uTime * 0.07, uTime * 0.04);
       vec2 capUv2 = vWorldPos.xz * 0.58 + vec2(-uTime * 0.11, -uTime * 0.06);
-      float c1 = texture(uCoastalNoise, capUv1).b;
+      float c1  = texture(uCoastalNoise, capUv1).b;
       float c1x = texture(uCoastalNoise, capUv1 + vec2(0.025, 0.0)).b;
       float c1z = texture(uCoastalNoise, capUv1 + vec2(0.0, 0.025)).b;
-      float c2 = texture(uCoastalNoise, capUv2).b;
+      float c2  = texture(uCoastalNoise, capUv2).b;
       float c2x = texture(uCoastalNoise, capUv2 + vec2(0.03, 0.0)).b;
       float c2z = texture(uCoastalNoise, capUv2 + vec2(0.0, 0.03)).b;
       vec2 capSlope = (vec2(c1x - c1, c1z - c1) * 1.15 + vec2(c2x - c2, c2z - c2) * 0.55) * capMask;
@@ -461,9 +469,10 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       float bgLinD = linearizeDepth(bgZRaw);
       float rawThick = max(0.0, bgLinD - waterLinD);
 
-      // Gently damp refraction offset right at the swash edge to prevent sand-edge halos
-      float contactSafe = smoothstep(0.08, 0.75, rawThick) * smoothstep(0.0, 1.4, distFromEdge);
-      vec2 refrOffset = (N.xz * 0.028 + simN * 0.08) * contactSafe;
+      // Passes 127-130: Crystal-Clear Snell Refraction of Real Shore Seabed + Physical Beer-Lambert Absorption!
+      // ZERO fake painted water dye, ZERO fake caustic noise texture!
+      float contactSafe = smoothstep(0.03, 0.55, rawThick) * smoothstep(0.0, 0.85, distFromEdge);
+      vec2 refrOffset = (N.xz * 0.046 + simN * 0.10) * contactSafe;
       vec2 refrUV = clamp(screenUV + refrOffset, vec2(0.004), vec2(0.996));
       float refrSampleZ = texture(uRefractDepth, refrUV).r;
       float refrSampleD = linearizeDepth(refrSampleZ);
@@ -472,60 +481,34 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       float finalD = mix(bgLinD, refrSampleD, validSample);
       float validThickness = max(0.0, finalD - waterLinD);
 
-      // Analytical seabed depth fallback blends cleanly when glancing near horizon
       float geoDepth = max(0.0, vWorldPos.y - vBedY);
-      float opticalDepth = mix(validThickness, max(validThickness, geoDepth * 1.15), smoothstep(28.0, 95.0, dist));
-      float effectivePath = min(opticalDepth, 12.0);
+      float opticalDepth = mix(validThickness, max(validThickness, geoDepth * 1.10), smoothstep(32.0, 98.0, dist));
+      float effectivePath = min(opticalDepth, 14.0);
 
-      // Linear HDR refracted golden seabed
+      // True linear HDR Snell-refracted real shore & seabed sand!
       vec3 submergedLinear = max(texture(uRefractMap, refrUV).rgb, vec3(0.0));
 
-      // Sunlit dancing caustics on shallow golden sand (GPGPU interactive + subtle ambient shimmer)
-      if (opticalDepth > 0.02 && opticalDepth < 3.4 && dist < 58.0) {
-        float depthFade = smoothstep(0.02, 0.25, opticalDepth) * exp(-opticalDepth * 0.75) * (1.0 - smoothstep(24.0, 56.0, dist));
-        // Ambient sunlit caustic filaments from COASTAL_NOISE_TEX.r
-        vec2 cUvA = vWorldPos.xz * 0.28 + vec2(-uTime * 0.055, uTime * 0.035) + N.xz * 0.14;
-        vec2 cUvB = vWorldPos.xz * 0.37 + vec2(-uTime * 0.042, -uTime * 0.048) - N.xz * 0.12;
-        float ambCaus = texture(uCoastalNoise, cUvA).r * texture(uCoastalNoise, cUvB).r;
-        ambCaus = pow(ambCaus, 1.35) * 0.85;
-
-        // Interactive GPGPU caustics when pointer ripples are active
-        float gpgpuCaus = 0.0;
-        if (simEdgeFade > 0.05) {
-          float cVal = max(0.0, texture(uCausticsMap, clamp(vSimUv, vec2(0.02), vec2(0.98))).r - 0.18);
-          gpgpuCaus = (cVal * 0.85) / (1.0 + cVal * 1.8) * simEdgeFade;
-        }
-        vec3 causticTint = vec3(0.65, 0.92, 0.84);
-        submergedLinear += causticTint * (ambCaus * 0.26 + gpgpuCaus * 0.42) * depthFade;
+      // Interactive GPGPU caustics ONLY when real ripples are active (zero fake static caustic noise!)
+      if (opticalDepth > 0.02 && opticalDepth < 3.4 && simEdgeFade > 0.05) {
+        float depthFade = smoothstep(0.02, 0.25, opticalDepth) * exp(-opticalDepth * 0.70);
+        float cVal = max(0.0, texture(uCausticsMap, clamp(vSimUv, vec2(0.02), vec2(0.98))).r - 0.18);
+        float gpgpuCaus = (cVal * 0.85) / (1.0 + cVal * 1.8) * simEdgeFade;
+        submergedLinear += vec3(0.85, 0.96, 0.94) * gpgpuCaus * 0.45 * depthFade;
       }
 
-      // =========================================================================
-      // PASSES 9-14: LINEAR-HDR TROPICAL TURQUOISE OPTICS & ORGANIC SHOREFOAM
-      // =========================================================================
-      // Beer-Lambert depth attenuation tuned for crystal-clear sunlit turquoise-emerald shallows:
-      vec3 sigmaA = vec3(1.42, 0.165, 0.145);
+      // Pure physical seawater Beer-Lambert absorption (red absorbs fastest -> natural crystal-clear shore transitioning to aqua & deep blue!)
+      vec3 sigmaA = vec3(0.48, 0.145, 0.115);
       vec3 transmittance = exp(-effectivePath * sigmaA);
 
-      // True LINEAR HDR tropical water in-scattering (shallow emerald-aqua -> mid turquoise -> offshore pastel-slate)
-      vec3 shallowTurquoise = vec3(0.042, 0.48, 0.50);
-      vec3 midTealAqua      = vec3(0.020, 0.30, 0.42);
-      vec3 deepCoastalTeal  = vec3(0.015, 0.15, 0.34);
-
-      float midBlend  = smoothstep(0.55, 2.4, effectivePath);
-      float deepBlend = smoothstep(2.2, 6.0, effectivePath);
-      vec3 waterBodyLinear = mix(shallowTurquoise, midTealAqua, midBlend);
-      waterBodyLinear = mix(waterBodyLinear, deepCoastalTeal, deepBlend);
-
-      // Warm golden sunlight in-scattering
-      float sunScatter = 0.72 + 0.42 * max(dot(N, L), 0.0);
-      waterBodyLinear *= sunScatter;
-
-      // Backlit Subsurface Scattering (SSS) glowing emerald-aqua inside thin elevated wave crests!
-      float backLight = pow(clamp(dot(V, normalize(-L + N * 0.42)), 0.0, 1.0), 2.4);
-      float sssMask = surf.crestThin * (0.55 + 1.15 * backLight) * (1.0 - smoothstep(35.0, 105.0, dist));
-      vec3 sssGlow = vec3(0.045, 0.46, 0.44) * sssMask * 0.60;
-
-      vec3 refractedLinear = submergedLinear * transmittance + waterBodyLinear * (1.0 - transmittance) + sssGlow;
+      // Natural sunlit seawater depth scatter (keeps shallow shore 100% see-through refractive, enriches deeper aqua troughs!)
+      vec3 midAquaScatter = vec3(0.022, 0.285, 0.345);
+      vec3 deepOceanScatter = vec3(0.012, 0.095, 0.215);
+      vec3 waterScatter = mix(midAquaScatter, deepOceanScatter, smoothstep(1.8, 6.2, effectivePath))
+                        * (0.72 + 0.36 * max(dot(N, L), 0.0));
+      // Subtle translucent wave-face sunlight transmission
+      float backLight = pow(clamp(dot(V, normalize(-L + N * 0.42)), 0.0, 1.0), 2.6);
+      vec3 sssGlow = vec3(0.025, 0.32, 0.34) * surf.crestThin * (0.35 + 0.85 * backLight) * (1.0 - smoothstep(32.0, 95.0, dist)) * 0.42;
+      vec3 refractedLinear = submergedLinear * transmittance + waterScatter * (1.0 - transmittance) + sssGlow;
 
       // 3. DIELECTRIC FRESNEL REFLECTIONS & GOLDEN-HOUR SUN GLITTER
       float NoV = clamp(dot(N, V), 0.0, 1.0);
@@ -560,8 +543,9 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
         0.86
       );
       // Glassy wet swash mirror sheen right over the wet sand
-      float swashSheen = (1.0 - smoothstep(0.0, 2.4, distFromEdge)) * smoothstep(0.04, 0.22, distFromEdge);
-      reflWeight = max(reflWeight, exactFresnel * 0.58 * swashSheen);
+      // Thin glassy swash over sand is crystal-clear transparent (no solid blue reflection band!)
+      float swashClearFade = smoothstep(0.0, 3.6, distFromEdge);
+      reflWeight *= mix(0.22, 1.0, swashClearFade);
 
       vec3 waterLinear = mix(refractedLinear, reflLinear, reflWeight);
 
@@ -610,17 +594,18 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       float laceFilaments = smoothstep(0.46, 0.86, (web1 * 0.52 + web2 * 0.54) * (0.35 + 0.92 * patchMask));
       float layerB = clamp(laceFilaments * surf.wakeMask * 0.74 * foamAmt, 0.0, 0.84);
 
-      // --- LAYER C: Razor-Crisp Scalloped Swash Leading Foam Lip + Fine Trailing Lace ---
-      // Crisp thin bubbly white edge (0.04..0.26m wide) right where the swash kisses wet sand!
-      float lipWidth = 0.14 + 0.16 * nMed.b;
-      float lipCore = smoothstep(-0.01, 0.028, distFromEdge) * (1.0 - smoothstep(0.05, lipWidth, distFromEdge));
-      float lipBubbles = 0.42 + 0.88 * (nFine.r * 0.50 + nMicro.g * 0.50);
-      float swashLip = smoothstep(0.28, 0.68, lipCore * lipBubbles * 1.48 * foamAmt);
+      // --- LAYER C (Passes 123-124): Soft Organically Broken Bubbly Swash Edge & Delicate Foam Lace ---
+      // Real shorefoam breaks into frothy bubbly clusters & wispy lace, NEVER a sharp uniform white tape!
+      float edgeBreakup = smoothstep(0.22, 0.80, nMacro.b * 0.52 + nMed.b * 0.30 + nFine.r * 0.18);
+      float lipWidth = 0.18 + 0.38 * edgeBreakup;
+      float lipCore = smoothstep(0.00, 0.09, distFromEdge) * (1.0 - smoothstep(0.09, lipWidth, distFromEdge));
+      float lipBubbles = (0.30 + 0.95 * (nFine.r * 0.48 + nMicro.g * 0.52)) * (0.38 + 0.78 * edgeBreakup);
+      float swashLip = smoothstep(0.24, 0.76, lipCore * lipBubbles * 1.45 * foamAmt);
 
-      // Delicate lacy foam veins trailing behind the swash lip over crystal-clear shallow water
-      float swashTrailEnv = smoothstep(0.05, 0.28, distFromEdge) * (1.0 - smoothstep(0.75, 2.9, distFromEdge));
-      float swashLace = smoothstep(0.48, 0.86, (web1 * 0.48 + web2 * 0.58) * (0.38 + 0.82 * nMed.b));
-      float layerC = clamp(max(swashLip, swashLace * swashTrailEnv * 0.58 * foamAmt), 0.0, 1.0);
+      // Delicate lacy foam webs trailing organically behind the swash edge over clear warm sand
+      float swashTrailEnv = smoothstep(0.06, 0.36, distFromEdge) * (1.0 - smoothstep(0.95, 3.8, distFromEdge));
+      float swashLace = smoothstep(0.40, 0.82, (web1 * 0.50 + web2 * 0.56) * (0.36 + 0.86 * nMed.b));
+      float layerC = clamp(max(swashLip * 0.88, swashLace * swashTrailEnv * 0.74 * foamAmt), 0.0, 1.0);
 
       float totalFoam = clamp(max(max(layerA, layerC), layerB), 0.0, 1.0);
       float foamDistFade = 1.0 - smoothstep(78.0, 150.0, dist) * 0.36;
@@ -685,14 +670,16 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
         waterLinear = mix(waterLinear, foamColor, foamOpacity);
       }
 
-      // 5. CLEAN WET-SAND FEATHERING & RAZOR-THIN SWASH LEADING CONTACT SHADOW
-      float shadowBand = smoothstep(-0.14, -0.015, distFromEdge) * (1.0 - smoothstep(0.01, 0.07, distFromEdge));
-      float waterAlpha = smoothstep(-0.02, 0.10, distFromEdge);
-      float finalAlpha = clamp(max(waterAlpha, swashLip * 0.95), 0.0, 1.0);
+      // 5. PASS 125: SOFT FEATHERED GLASSY SHORELINE TRANSITION & SUBTLE FOAM CONTACT OCCLUSION
+      // Ultra-thin swash lens feathers softly over 0.45m into the warm wet sand (zero harsh razor border!)
+      float waterAlpha = smoothstep(-0.06, 0.48, distFromEdge);
+      float finalAlpha = clamp(max(waterAlpha, swashLip * 0.86), 0.0, 1.0);
 
-      if (distFromEdge < 0.08 && shadowBand > 0.01) {
-        vec3 contactShadowCol = vec3(0.06, 0.04, 0.03);
-        float shadowAlpha = shadowBand * 0.62 * (1.0 - finalAlpha) * (1.0 - smoothstep(28.0, 66.0, dist));
+      // Subtle soft contact occlusion ONLY directly beneath thicker bubbly foam clusters
+      float shadowBand = smoothstep(-0.12, 0.01, distFromEdge) * (1.0 - smoothstep(0.02, 0.10, distFromEdge)) * edgeBreakup;
+      if (distFromEdge < 0.10 && shadowBand > 0.01) {
+        vec3 contactShadowCol = vec3(0.24, 0.18, 0.12);
+        float shadowAlpha = shadowBand * 0.28 * (1.0 - finalAlpha) * (1.0 - smoothstep(26.0, 62.0, dist));
         waterLinear = mix(contactShadowCol, waterLinear, clamp(finalAlpha / max(finalAlpha + shadowAlpha, 1e-4), 0.0, 1.0));
         finalAlpha = clamp(finalAlpha + shadowAlpha, 0.0, 1.0);
       }
