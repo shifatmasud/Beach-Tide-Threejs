@@ -11,7 +11,7 @@ export const WATER_LEVEL = 0.0;
 export const DEFAULT_EXPOSURE = 1.04;
 
 // Low warm golden-hour / pastel dawn sun off to the left-horizon (matches reference!)
-export const SUN_DIRECTION = new THREE.Vector3(-0.76, 0.21, -0.61).normalize();
+export const SUN_DIRECTION = new THREE.Vector3(-0.66, 0.40, -0.63).normalize();
 export const SKY_FILL_DIR = new THREE.Vector3(0.45, 0.72, 0.52).normalize();
 
 export const BEACH_LIGHT_UNIFORMS = {
@@ -20,7 +20,7 @@ export const BEACH_LIGHT_UNIFORMS = {
   uTideLevel: { value: 0.0 },       // -0.25 (low) to +0.25 (high)
   uWaveIntensity: { value: 1.0 },   // 0.4 to 1.5
   uFoamIntensity: { value: 1.0 },   // 0.5 to 1.5
-  uSunElevation: { value: 0.21 },   // Golden-hour glow control
+  uSunElevation: { value: 0.40 },   // Golden-hour glow control
 };
 
 export function clamp(v, min, max) {

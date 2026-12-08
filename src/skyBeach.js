@@ -187,10 +187,11 @@ export function createBeachSkyAndHeadland(isMobile = false) {
     }
 
     float sampleWeather(vec2 xz) {
-      float w1 = noise2(xz * 0.00034 + vec2(4.8, 2.9));
-      float w2 = noise2(xz * 0.00082 + vec2(-2.4, 1.8));
-      float raw = clamp(w1 * 0.58 + w2 * 0.42, 0.0, 1.0);
-      return smoothstep(0.42, 0.84, raw);
+      // Horizontally stretched trade-wind cloud bands (organic wispy tropical sky, zero uniform marshmallows!)
+      float w1 = noise2(xz * vec2(0.00016, 0.00038) + vec2(3.4, 1.9));
+      float w2 = noise2(xz * vec2(0.00042, 0.00074) + vec2(-1.8, 2.7));
+      float raw = clamp(w1 * 0.64 + w2 * 0.36, 0.0, 1.0);
+      return smoothstep(0.40, 0.86, raw);
     }
 
     float sampleCloudCheap(vec3 pos, float hNorm, float cover) {
@@ -235,9 +236,9 @@ export function createBeachSkyAndHeadland(isMobile = false) {
       if (baseShape <= 0.02) return 0.0;
 
       float wispFine = 1.0 - b3;
-      float er = ((1.0 - b2) * 0.46 + wispFine * 0.34) * (0.28 + 0.72 * (1.0 - baseShape));
+      float er = ((1.0 - b2) * 0.52 + wispFine * 0.44) * (0.34 + 0.66 * (1.0 - baseShape));
       float density = clamp((baseShape - er) / max(1.0 - er, 0.001), 0.0, 1.0);
-      return smoothstep(0.04, 0.32, density) * pow(density, 0.95) * 2.15;
+      return smoothstep(0.01, 0.58, density) * pow(density, 1.35) * 1.42;
     }
 
     float hgPhase(float cosTheta, float g) {
@@ -263,26 +264,26 @@ export function createBeachSkyAndHeadland(isMobile = false) {
       float y = max(dir.y, 0.0);
       float sunAz = smoothstep(-0.45, 0.88, dot(normalize(vec2(dir.x, dir.z)), normalize(vec2(sunD.x, sunD.z))));
 
-      // Golden-hour coastal dawn Rayleigh-Mie sky gradient (true linear HDR)
-      vec3 zenithCool = srgbToLinear(vec3(0.54, 0.56, 0.76)); // Crisp cool lavender-periwinkle upper-right sky!
-      vec3 zenithWarm = srgbToLinear(vec3(0.74, 0.64, 0.68)); // Soft rose-lavender upper-left
-      vec3 zenithCol  = mix(zenithCool, zenithWarm, pow(sunAz, 1.3) * 0.55);
+      // Option 3: Crisp Tropical Morning Cerulean-Azure Sky (matches real Caribbean morning photo!)
+      vec3 zenithCool = srgbToLinear(vec3(0.08, 0.44, 0.86)); // Radiant Caribbean cerulean zenith!
+      vec3 zenithWarm = srgbToLinear(vec3(0.16, 0.52, 0.90)); // Bright sunlit azure toward sun
+      vec3 zenithCol  = mix(zenithCool, zenithWarm, sunAz * 0.42);
 
-      vec3 midCool    = srgbToLinear(vec3(0.75, 0.68, 0.80)); // Airy pastel lavender-rose mid-right sky!
-      vec3 midWarm    = srgbToLinear(vec3(0.96, 0.85, 0.72)); // Luminous warm cream-peach left glow
-      vec3 midSkyCol  = mix(midCool, midWarm, pow(sunAz, 1.35) * 0.82);
+      vec3 midCool    = srgbToLinear(vec3(0.26, 0.64, 0.94)); // Crisp clear tropical sky-blue mid-sky!
+      vec3 midWarm    = srgbToLinear(vec3(0.38, 0.72, 0.96)); // Sunlit morning sky-blue
+      vec3 midSkyCol  = mix(midCool, midWarm, sunAz * 0.50);
 
-      vec3 coolHoriz  = srgbToLinear(vec3(0.88, 0.76, 0.76)); // Soft pastel rose-lavender right horizon
-      vec3 warmHoriz  = srgbToLinear(vec3(1.00, 0.94, 0.80)); // Radiant pale cream-gold left horizon
-      vec3 horizMix   = mix(coolHoriz, warmHoriz, pow(sunAz, 1.1) * 0.92);
+      vec3 coolHoriz  = srgbToLinear(vec3(0.68, 0.88, 0.98)); // Clean powdery azure horizon
+      vec3 warmHoriz  = srgbToLinear(vec3(0.84, 0.94, 0.99)); // Bright crisp sunlit morning horizon
+      vec3 horizMix   = mix(coolHoriz, warmHoriz, sunAz * 0.65);
 
-      float rayleighT = pow(1.0 - y, 2.85);
-      vec3 skyCol = mix(zenithCol, midSkyCol, smoothstep(0.56, 0.12, y));
-      skyCol = mix(skyCol, horizMix, rayleighT * 0.82);
+      float rayleighT = pow(1.0 - y, 4.35);
+      vec3 skyCol = mix(zenithCol, midSkyCol, smoothstep(0.52, 0.08, y));
+      skyCol = mix(skyCol, horizMix, rayleighT * 0.78);
 
-      // Luminous low-sun Mie forward scattering halo on the left horizon
-      float mieHalo = pow(max(sunCos, 0.0), 8.0) * 0.42 + pow(max(sunCos, 0.0), 42.0) * 0.65;
-      skyCol += srgbToLinear(vec3(1.00, 0.88, 0.68)) * mieHalo * (0.48 + 0.52 * exp(-y * 2.5));
+      // Crisp clean morning sun Mie forward scatter
+      float mieHalo = pow(max(sunCos, 0.0), 10.0) * 0.28 + pow(max(sunCos, 0.0), 80.0) * 0.75;
+      skyCol += srgbToLinear(vec3(1.00, 0.98, 0.92)) * mieHalo * (0.45 + 0.55 * exp(-y * 2.0));
 
       // True 3D Volumetric Raymarched Cumulus Clouds (Meadow-Lake engine, golden-hour lit!)
       if (dir.y > 0.025 && uCloudCover > 0.01) {
@@ -308,9 +309,9 @@ export function createBeachSkyAndHeadland(isMobile = false) {
           float phaseBoost = clamp(0.84 + phase * 3.20, 0.68, 3.20);
 
           // Warm golden-coral sunlit cloud tops + dusty mauve-lavender undersides!
-          vec3 sunLightCol  = srgbToLinear(vec3(1.00, 0.86, 0.74)) * 2.85;
-          vec3 skyAmbTop    = srgbToLinear(vec3(0.98, 0.84, 0.80)) * 1.05;
-          vec3 skyAmbBottom = srgbToLinear(vec3(0.76, 0.64, 0.74)) * 0.96;
+          vec3 sunLightCol  = srgbToLinear(vec3(1.00, 1.00, 0.99)) * 3.15;
+          vec3 skyAmbTop    = srgbToLinear(vec3(0.92, 0.97, 1.00)) * 1.25;
+          vec3 skyAmbBottom = srgbToLinear(vec3(0.66, 0.84, 0.98)) * 1.22;
 
           vec3 accumLight = vec3(0.0);
           float transmittance = 1.0;
@@ -324,7 +325,7 @@ export function createBeachSkyAndHeadland(isMobile = false) {
 
             float distFade = exp(-pow(t / 24500.0, 2.2));
             float endFade = smoothstep(tMax, max(tStart, tMax - stepLen * 5.0), t);
-            float rightBias = mix(0.28, 1.15, smoothstep(-0.25, 0.35, dir.x)) * smoothstep(0.05, 0.16, dir.y);
+            float rightBias = mix(0.55, 1.05, smoothstep(-0.35, 0.45, dir.x)) * smoothstep(0.03, 0.12, dir.y) * smoothstep(0.65, 0.16, dir.y);
             float dens = sampleCloudDensity(pos, hNorm, uCloudCover * rightBias) * distFade * endFade;
 
             if (dens > 0.003) {
@@ -350,7 +351,7 @@ export function createBeachSkyAndHeadland(isMobile = false) {
 
               float puffAO = mix(0.56, 1.10, smoothstep(0.08, 0.72, hNorm));
               vec3 amb = mix(skyAmbBottom, skyAmbTop, smoothstep(0.10, 0.76, hNorm)) * puffAO;
-              vec3 roseTint = mix(vec3(0.92, 0.76, 0.84), vec3(1.04, 0.94, 0.84), smoothstep(0.08, 0.58, hNorm));
+              vec3 roseTint = mix(vec3(0.88, 0.94, 1.02), vec3(1.00, 1.00, 0.99), smoothstep(0.08, 0.62, hNorm));
               vec3 stepCol = sunLightCol * sunEnergy * roseTint + amb;
               stepCol = stepCol / (1.0 + stepCol * 0.08);
 
@@ -363,11 +364,14 @@ export function createBeachSkyAndHeadland(isMobile = false) {
           }
 
           float cloudAlpha = 1.0 - transmittance;
-          float horizonFade = smoothstep(0.025, 0.16, dir.y);
+          float softAlpha = smoothstep(0.0, 0.95, cloudAlpha) * pow(cloudAlpha, 1.15);
+          float horizonFade = smoothstep(0.02, 0.18, dir.y);
           vec3 cloudCol = accumLight / max(cloudAlpha, 0.001);
-          cloudCol = cloudCol / (1.0 + cloudCol * 0.12);
-          vec3 cloudFinal = mix(horizMix, cloudCol, mix(0.36, 1.0, horizonFade));
-          skyCol = mix(skyCol, cloudFinal, cloudAlpha * horizonFade);
+          cloudCol = cloudCol / (1.0 + cloudCol * 0.14);
+          // Blend wispy low-density cloud fringes gently into local skyCol so edges are silky soft!
+          vec3 cloudFinal = mix(skyCol, cloudCol, smoothstep(0.06, 0.62, cloudAlpha));
+          cloudFinal = mix(horizMix, cloudFinal, mix(0.42, 1.0, horizonFade));
+          skyCol = mix(skyCol, cloudFinal, softAlpha * horizonFade * 0.92);
         }
       }
 
@@ -402,7 +406,7 @@ export function createBeachSkyAndHeadland(isMobile = false) {
       uSunDir: sharedSunDir,
       uTime: sharedTime,
       uFastRefl: { value: isMobile ? 1.0 : 0.0 },
-      uCloudCover: { value: 0.21 },
+      uCloudCover: { value: 0.26 },
     },
     depthTest: false,
     depthWrite: false,
@@ -491,12 +495,12 @@ export function createBeachSkyAndHeadland(isMobile = false) {
         vec3 V = viewVec / max(dist, 0.001);
 
         float ndl = max(dot(N, sunDir), 0.0);
-        vec3 shadowCol = vec3(0.14, 0.11, 0.16);
-        vec3 sunlitCol = vec3(0.32, 0.22, 0.19);
+        vec3 shadowCol = vec3(0.10, 0.18, 0.24);
+        vec3 sunlitCol = vec3(0.20, 0.30, 0.22);
         vec3 baseCol = mix(shadowCol, sunlitCol, smoothstep(0.10, 0.78, ndl) * 0.72 + 0.12);
 
         float sunAz = smoothstep(-0.45, 0.88, dot(normalize(vec2(V.x, V.z)), normalize(vec2(sunDir.x, sunDir.z))));
-        vec3 hazeCol = mix(vec3(0.68, 0.44, 0.40), vec3(1.06, 0.78, 0.50), sunAz * 0.80);
+        vec3 hazeCol = mix(vec3(0.42, 0.74, 0.96), vec3(0.66, 0.86, 0.98), sunAz * 0.65);
 
         float fogTrans = exp(-dist * 0.0074);
         float baseMist = smoothstep(-0.2, 2.2, vWorldPos.y);
@@ -583,7 +587,7 @@ export function createBeachSkyAndHeadland(isMobile = false) {
         float dist = length(vWorldPos - cameraPosition);
         float rim = max(dot(N, normalize(uSunDir)), 0.0) * 0.25;
         vec3 birdCol = vec3(0.055, 0.042, 0.058) + vec3(0.18, 0.12, 0.09) * rim;
-        vec3 hazeCol = vec3(0.76, 0.56, 0.44);
+        vec3 hazeCol = vec3(0.56, 0.78, 0.94);
         fragColor = vec4(mix(birdCol, hazeCol, clamp(1.0 - exp(-dist * 0.0045), 0.0, 0.35)), 1.0);
       }
     `,

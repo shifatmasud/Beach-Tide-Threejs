@@ -281,9 +281,9 @@ function initBeachTideScene() {
         //  - Midtones: balanced golden warmth
         //  - Highlights: creamy sunlit peach-apricot rolloff
         float luma = dot(col, vec3(0.299, 0.587, 0.114));
-        vec3 shadowTint = vec3(0.96, 0.96, 1.05);
-        vec3 midTint    = vec3(1.00, 1.00, 1.01);
-        vec3 highTint   = vec3(1.03, 1.00, 0.96);
+        vec3 shadowTint = vec3(0.94, 0.98, 1.05);
+        vec3 midTint    = vec3(1.00, 1.00, 1.00);
+        vec3 highTint   = vec3(1.02, 1.01, 0.98);
         vec3 grade = mix(shadowTint, midTint, smoothstep(0.05, 0.48, luma));
         grade = mix(grade, highTint, smoothstep(0.48, 0.90, luma));
         col *= grade;
@@ -302,7 +302,7 @@ function initBeachTideScene() {
         col.g -= greenExcess * 0.075;
 
         // Subtle lifted filmic blacks + gentle cinema S-curve contrast
-        col = mix(col + vec3(0.022, 0.018, 0.026), col, smoothstep(0.0, 0.30, gLuma));
+        col = mix(col + vec3(0.016, 0.024, 0.032), col, smoothstep(0.0, 0.28, gLuma));
         col = mix(col, col * col * (3.0 - 2.0 * col), 0.09);
         return clamp(col, 0.0, 1.0);
       }
@@ -337,10 +337,10 @@ function initBeachTideScene() {
         vec3 blur = (rgbNW + rgbNE + rgbSW + rgbSE) * 0.25;
         float bLuma = dot(blur, lumaW);
         vec3 bloom = max(blur - vec3(0.84), vec3(0.0)) * smoothstep(0.82, 1.50, bLuma);
-        col += bloom * vec3(1.12, 0.94, 0.80) * 0.20;
+        col += bloom * vec3(1.02, 1.01, 0.98) * 0.16;
 
         // Apply full RRT+ODT ACES Filmic Color Grade
-        col = applyBeachFilmicGrade(col, uExposure * 1.06);
+        col = applyBeachFilmicGrade(col, uExposure * 1.02);
 
         // Subtle cinema vignette + 35mm IGN micro-dither (eliminates 8-bit sky banding!)
         vec2 q = vUv - 0.5;

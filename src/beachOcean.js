@@ -379,23 +379,22 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       float sunDot = max(dot(dir, sunDir), 0.0);
       float sunAz = smoothstep(-0.45, 0.88, dot(normalize(vec2(dir.x, dir.z)), normalize(vec2(sunDir.x, sunDir.z))));
 
-      vec3 horizCool  = vec3(0.62, 0.38, 0.34);
-      vec3 horizWarm  = vec3(1.18, 0.82, 0.48);
-      vec3 horizCol   = mix(horizCool, horizWarm, pow(sunAz, 1.15) * 0.90);
+      vec3 horizCool  = vec3(0.42, 0.74, 0.96);
+      vec3 horizWarm  = vec3(0.66, 0.86, 0.98);
+      vec3 horizCol   = mix(horizCool, horizWarm, sunAz * 0.72);
 
-      vec3 midCool    = vec3(0.52, 0.44, 0.62);
-      vec3 midWarm    = vec3(0.88, 0.58, 0.38);
-      vec3 midCol     = mix(midCool, midWarm, sunAz * 0.72);
+      vec3 midCool    = vec3(0.12, 0.45, 0.87);
+      vec3 midWarm    = vec3(0.24, 0.58, 0.91);
+      vec3 midCol     = mix(midCool, midWarm, sunAz * 0.55);
 
-      vec3 zenithCool = vec3(0.28, 0.30, 0.54);
-      vec3 zenithWarm = vec3(0.36, 0.24, 0.27);
-      vec3 zenithCol  = mix(zenithCool, zenithWarm, sunAz * 0.48);
+      vec3 zenithCool = vec3(0.018, 0.20, 0.68);
+      vec3 zenithWarm = vec3(0.048, 0.28, 0.75);
+      vec3 zenithCol  = mix(zenithCool, zenithWarm, sunAz * 0.45);
 
-      vec3 sky = mix(horizCol, midCol, smoothstep(0.01, 0.20, h));
+      vec3 sky = mix(horizCol, midCol, smoothstep(0.01, 0.22, h));
       sky = mix(sky, zenithCol, smoothstep(0.16, 0.62, h));
 
-      sky += vec3(1.15, 0.76, 0.40) * pow(sunDot, 2.2) * 0.36;
-      sky += vec3(1.25, 0.92, 0.56) * pow(sunDot, 9.0) * 0.42;
+      sky += vec3(1.00, 0.96, 0.86) * pow(sunDot, 10.0) * 0.26;
       return sky;
     }
 
@@ -504,13 +503,13 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       // PASSES 9-14: LINEAR-HDR TROPICAL TURQUOISE OPTICS & ORGANIC SHOREFOAM
       // =========================================================================
       // Beer-Lambert depth attenuation tuned for crystal-clear sunlit turquoise-emerald shallows:
-      vec3 sigmaA = vec3(1.55, 0.21, 0.24);
+      vec3 sigmaA = vec3(1.42, 0.165, 0.145);
       vec3 transmittance = exp(-effectivePath * sigmaA);
 
       // True LINEAR HDR tropical water in-scattering (shallow emerald-aqua -> mid turquoise -> offshore pastel-slate)
-      vec3 shallowTurquoise = vec3(0.036, 0.335, 0.295);
-      vec3 midTealAqua      = vec3(0.038, 0.205, 0.228);
-      vec3 deepCoastalTeal  = vec3(0.048, 0.115, 0.155);
+      vec3 shallowTurquoise = vec3(0.042, 0.48, 0.50);
+      vec3 midTealAqua      = vec3(0.020, 0.30, 0.42);
+      vec3 deepCoastalTeal  = vec3(0.015, 0.15, 0.34);
 
       float midBlend  = smoothstep(0.55, 2.4, effectivePath);
       float deepBlend = smoothstep(2.2, 6.0, effectivePath);
@@ -524,7 +523,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       // Backlit Subsurface Scattering (SSS) glowing emerald-aqua inside thin elevated wave crests!
       float backLight = pow(clamp(dot(V, normalize(-L + N * 0.42)), 0.0, 1.0), 2.4);
       float sssMask = surf.crestThin * (0.55 + 1.15 * backLight) * (1.0 - smoothstep(35.0, 105.0, dist));
-      vec3 sssGlow = vec3(0.038, 0.32, 0.26) * sssMask * 0.56;
+      vec3 sssGlow = vec3(0.045, 0.46, 0.44) * sssMask * 0.60;
 
       vec3 refractedLinear = submergedLinear * transmittance + waterBodyLinear * (1.0 - transmittance) + sssGlow;
 
@@ -571,7 +570,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       float NoH = max(dot(N, H), 0.0);
       float sunGlintTight = pow(NoH, 380.0) * 1.65;
       float sunGlintSoft  = pow(NoH, 36.0)  * 0.14;
-      vec3 sunGlintCol = vec3(1.25, 0.86, 0.50);
+      vec3 sunGlintCol = vec3(1.30, 1.24, 1.10);
       waterLinear += sunGlintCol * (sunGlintTight + sunGlintSoft) * (0.30 + 0.70 * exactFresnel);
 
       // =========================================================================
@@ -668,18 +667,18 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
         float volEnergy = clamp((beerDirect * 0.68 + beerPowder * 1.48) * (0.50 + 0.68 * sunLit), 0.18, 1.35);
 
         // Deep shadowed underside & bubble crevices (cool sea-aqua-lavender) -> sunlit frothy upper billows (warm cream-white)
-        vec3 foamShadowLinear = mix(vec3(0.24, 0.34, 0.42), vec3(0.32, 0.36, 0.46), swashLip);
-        vec3 foamLitLinear    = vec3(1.36, 1.24, 1.12);
+        vec3 foamShadowLinear = mix(vec3(0.36, 0.54, 0.66), vec3(0.46, 0.58, 0.68), swashLip);
+        vec3 foamLitLinear    = vec3(1.32, 1.34, 1.36);
         vec3 foamColor = mix(foamShadowLinear, foamLitLinear, smoothstep(0.12, 0.92, volEnergy));
 
         // Warm golden-peach backlit forward-scattering through thin airy foam crests!
         float foamBackScatter = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0);
-        foamColor += vec3(0.26, 0.16, 0.07) * foamBackScatter * (layerA * 0.85 + swashLip * 0.65) * (1.0 - accumDens * 0.35);
+        foamColor += vec3(0.22, 0.24, 0.22) * foamBackScatter * (layerA * 0.75 + swashLip * 0.55) * (1.0 - accumDens * 0.35);
 
         // Crisp wet micro-bubble specular glints catching the golden-hour sun!
         vec3 fH = normalize(L + V);
         float bubbleGlint = pow(max(dot(foamN, fH), 0.0), 96.0) * (0.45 + 0.55 * nMicro.a);
-        foamColor += vec3(1.25, 0.96, 0.68) * bubbleGlint * 0.42;
+        foamColor += vec3(1.35, 1.32, 1.24) * bubbleGlint * 0.48;
 
         float volAlpha = clamp(totalFoam * (0.68 + 0.55 * accumDens), 0.0, 1.0);
         float foamOpacity = clamp(max(layerA * 0.97, max(swashLip * 0.96, volAlpha * 0.78)), 0.0, 0.98);
@@ -705,7 +704,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
       float expoMist = 1.0 - exp(-pow(mistD * 0.0072, 1.35));
       vec3 viewDir = normalize(vWorldPos - cameraPosition);
       float sunAz = smoothstep(-0.45, 0.88, dot(normalize(vec2(viewDir.x, viewDir.z)), normalize(vec2(L.x, L.z))));
-      vec3 hazeLinear = mix(vec3(0.68, 0.44, 0.38), vec3(1.12, 0.80, 0.50), sunAz * 0.82);
+      vec3 hazeLinear = mix(vec3(0.42, 0.74, 0.96), vec3(0.66, 0.86, 0.98), sunAz * 0.65);
       waterLinear = mix(waterLinear, hazeLinear, clamp(expoMist, 0.0, 0.88));
 
       fragColor = vec4(max(waterLinear, vec3(0.0)), finalAlpha);

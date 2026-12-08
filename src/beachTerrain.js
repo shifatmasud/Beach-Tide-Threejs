@@ -42,21 +42,21 @@ vec3 evalPastelSkyColor(vec3 dir, vec3 sunDir) {
   float sunDot = max(dot(dir, sunDir), 0.0);
   float sunAz = smoothstep(-0.45, 0.88, dot(normalize(vec2(dir.x, dir.z)), normalize(vec2(sunDir.x, sunDir.z))));
 
-  vec3 horizCool  = vec3(0.62, 0.38, 0.34);
-  vec3 horizWarm  = vec3(1.18, 0.82, 0.48);
-  vec3 horizCol   = mix(horizCool, horizWarm, pow(sunAz, 1.15) * 0.90);
+  vec3 horizCool  = vec3(0.42, 0.74, 0.96);
+  vec3 horizWarm  = vec3(0.66, 0.86, 0.98);
+  vec3 horizCol   = mix(horizCool, horizWarm, sunAz * 0.72);
 
-  vec3 midCool    = vec3(0.35, 0.29, 0.44);
-  vec3 midWarm    = vec3(0.88, 0.58, 0.38);
-  vec3 midCol     = mix(midCool, midWarm, sunAz * 0.72);
+  vec3 midCool    = vec3(0.12, 0.45, 0.87);
+  vec3 midWarm    = vec3(0.24, 0.58, 0.91);
+  vec3 midCol     = mix(midCool, midWarm, sunAz * 0.55);
 
-  vec3 zenithCool = vec3(0.18, 0.18, 0.34);
-  vec3 zenithWarm = vec3(0.36, 0.24, 0.27);
-  vec3 zenithCol  = mix(zenithCool, zenithWarm, sunAz * 0.48);
+  vec3 zenithCool = vec3(0.018, 0.20, 0.68);
+  vec3 zenithWarm = vec3(0.048, 0.28, 0.75);
+  vec3 zenithCol  = mix(zenithCool, zenithWarm, sunAz * 0.45);
 
-  vec3 sky = mix(horizCol, midCol, smoothstep(0.01, 0.20, h));
+  vec3 sky = mix(horizCol, midCol, smoothstep(0.01, 0.22, h));
   sky = mix(sky, zenithCol, smoothstep(0.16, 0.62, h));
-  sky += vec3(1.15, 0.76, 0.40) * pow(sunDot, 2.2) * 0.34;
+  sky += vec3(1.00, 0.96, 0.86) * pow(sunDot, 10.0) * 0.26;
   return sky;
 }
 
@@ -67,7 +67,7 @@ vec3 applyBeachHorizonHaze(vec3 col, vec3 worldPos, vec3 camPos, vec3 sunDir) {
   float mistD = max(0.0, dist - 28.0);
   float haze = 1.0 - exp(-pow(mistD * 0.0068, 1.32));
   float sunAz = smoothstep(-0.45, 0.88, dot(normalize(vec2(V.x, V.z)), normalize(vec2(sunDir.x, sunDir.z))));
-  vec3 hazeCol = mix(vec3(0.68, 0.44, 0.38), vec3(1.12, 0.80, 0.50), sunAz * 0.82);
+  vec3 hazeCol = mix(vec3(0.42, 0.74, 0.96), vec3(0.66, 0.86, 0.98), sunAz * 0.65);
   return mix(col, hazeCol, clamp(haze, 0.0, 0.86));
 }
 
@@ -343,15 +343,15 @@ function createBeachSandMaterial() {
       }
 
       // True LINEAR HDR Golden-Amber Sand (matches rich sunlit golden sand in reference!)
-      vec3 dryLight = vec3(0.86, 0.72, 0.50);
-      vec3 dryWarm  = vec3(0.75, 0.60, 0.40);
+      vec3 dryLight = vec3(0.93, 0.86, 0.73);
+      vec3 dryWarm  = vec3(0.82, 0.74, 0.60);
       vec3 dryAlbedo = mix(dryWarm, dryLight, clamp(nMacro.b * 0.72 + dryRipple * 0.28, 0.0, 1.0));
       float sandScanLuma = clamp(dot(scanSandC, vec3(0.33, 0.34, 0.33)), 0.35, 1.25);
       dryAlbedo *= (0.82 + 0.34 * sandScanLuma) * (0.94 + 0.12 * fineGrain);
 
       // Deep saturated glossy wet bronze-golden sand (#8e6844 -> linear)
-      vec3 dampAlbedo = mix(dryAlbedo, vec3(0.48, 0.37, 0.26), 0.55);
-      vec3 wetAlbedo  = vec3(0.32, 0.24, 0.18) * (0.95 + 0.10 * nMid.b);
+      vec3 dampAlbedo = mix(dryAlbedo, vec3(0.58, 0.50, 0.39), 0.52);
+      vec3 wetAlbedo  = vec3(0.42, 0.35, 0.27) * (0.95 + 0.10 * nMid.b);
 
       // Subtle shaded coastal berm & leaf-litter grounding under treeline (eliminates floating bush look!)
       float bermShadow = smoothstep(11.6, 15.8, d);
@@ -364,15 +364,15 @@ function createBeachSandMaterial() {
       albedo += vec3(0.11, 0.068, 0.032) * fpRimLight;
 
       // Submerged seabed: luminous golden-cream sand ripples so shallow turquoise glows emerald-aqua!
-      vec3 seabedCol = mix(vec3(0.58, 0.42, 0.22), vec3(0.76, 0.58, 0.33), 0.5 + 0.5 * seabedRipple);
+      vec3 seabedCol = mix(vec3(0.72, 0.68, 0.58), vec3(0.88, 0.84, 0.74), 0.5 + 0.5 * seabedRipple);
       albedo = mix(albedo, seabedCol, submerged * 0.88);
 
       // Warm golden-hour direct sunlight + soft rose-lavender sky ambient
       float NdotL = dot(N, sunDir);
       float diffDirect = max(NdotL, 0.0);
       float diffWrap = clamp(NdotL * 0.50 + 0.50, 0.0, 1.0);
-      vec3 sunCol = vec3(1.28, 0.84, 0.48);
-      vec3 skyBounce = mix(vec3(0.34, 0.22, 0.24), vec3(0.52, 0.34, 0.32), clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
+      vec3 sunCol = vec3(1.18, 1.12, 1.00);
+      vec3 skyBounce = mix(vec3(0.38, 0.50, 0.66), vec3(0.50, 0.64, 0.82), clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
 
       float sh = sampleBeachShadow(vWorldPos, N, sunDir);
       float sandVis = mix(0.28, 1.0, sh);
@@ -394,7 +394,7 @@ function createBeachSandMaterial() {
         wetN = normalize(wetN + vec3(filmRip, 0.0, filmRip * 0.7));
 
         float NdotV = max(dot(wetN, V), 0.0);
-        float F0 = 0.04;
+        float F0 = 0.02;
         float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 5.0);
 
         vec3 R = reflect(-V, wetN);
@@ -406,7 +406,7 @@ function createBeachSandMaterial() {
         float wetSpecBroad = pow(max(dot(wetN, wetH), 0.0), 22.0) * 0.24;
         vec3 sunSheen = vec3(1.12, 0.89, 0.65) * (wetSpecTight + wetSpecBroad);
 
-        float reflStrength = clamp(glossMask * (0.48 + 0.50 * fresnel), 0.0, 0.92);
+        float reflStrength = clamp(glossMask * (0.04 + 0.74 * fresnel), 0.0, 0.56);
         lit = mix(lit, skyRefl, reflStrength) + sunSheen * glossMask;
       }
 
@@ -717,8 +717,8 @@ function createPalmTrunkMaterial() {
       // Perturb vertical normal slightly for ringed bark relief
       N = normalize(N + vec3(0.0, ring * 0.18, 0.0));
 
-      vec3 barkDark  = vec3(0.082, 0.058, 0.042);
-      vec3 barkLight = vec3(0.118, 0.086, 0.064);
+      vec3 barkDark  = vec3(0.115, 0.105, 0.095);
+      vec3 barkLight = vec3(0.225, 0.205, 0.185);
       vec3 albedo = mix(barkDark, barkLight, ringRidge * 0.24 + vColorVar * 0.26) * (0.62 + 1.15 * barkScanC);
       // Darker shaded crown neck & subtle sand-dust warm base
       albedo *= mix(0.86, 1.0, smoothstep(0.0, 0.16, vUv.y));
@@ -727,8 +727,8 @@ function createPalmTrunkMaterial() {
       float NdotL = dot(N, sunDir);
       float diff = max(NdotL, 0.0);
       float wrap = clamp(NdotL * 0.5 + 0.5, 0.0, 1.0);
-      vec3 sunCol = vec3(1.22, 0.82, 0.46);
-      vec3 skyAmb = vec3(0.32, 0.22, 0.22);
+      vec3 sunCol = vec3(1.18, 1.12, 1.00);
+      vec3 skyAmb = vec3(0.34, 0.50, 0.72);
 
       float sh = sampleBeachShadow(vWorldPos, N, sunDir);
       vec3 lit = albedo * (sunCol * (diff * 0.82 * mix(0.26, 1.0, sh) + wrap * 0.18 * mix(0.55, 1.0, sh)) + skyAmb * 0.46);
@@ -833,8 +833,8 @@ function createPalmFrondMaterial() {
       float diff = max(NdotL, 0.0);
       float wrap = clamp(NdotL * 0.5 + 0.5, 0.0, 1.0);
 
-      vec3 sunCol = vec3(1.24, 0.84, 0.46);
-      vec3 skyAmb = vec3(0.34, 0.24, 0.24);
+      vec3 sunCol = vec3(1.20, 1.14, 1.02);
+      vec3 skyAmb = vec3(0.36, 0.52, 0.74);
 
       // Backlit golden-hour subsurface translucency when light passes through from left sun!
       float backScatter = pow(clamp(dot(V, -sunDir), 0.0, 1.0), 2.4);
@@ -1554,8 +1554,8 @@ export function createBeachTerrainAndFoliage(isMobile = false, onShadowsDirty = 
           float NdotL = dot(N, sunDir);
           float diff = max(NdotL, 0.0);
           float wrap = clamp(NdotL * 0.5 + 0.5, 0.0, 1.0);
-          vec3 sunCol = vec3(1.25, 0.84, 0.46);
-          vec3 skyAmb = vec3(0.32, 0.24, 0.26);
+          vec3 sunCol = vec3(1.20, 1.14, 1.02);
+          vec3 skyAmb = vec3(0.36, 0.52, 0.74);
 
           // Warm golden-hour backlit leaf translucency + sand ground bounce!
           float sss = pow(clamp(dot(V, -sunDir), 0.0, 1.0), 2.6) * (0.35 + 0.65 * vHeight);
