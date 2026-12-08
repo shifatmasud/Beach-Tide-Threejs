@@ -23,9 +23,9 @@ import { FFT_OCEAN_GLSL } from './fftOcean.js';
 // - Mobile-lean 128x128 GPGPU ripples/caustics + 384x216 reflect/refract
 // =========================================================================
 
-export function createBeachOcean(sunDir, renderer, fftOcean) {
-  const SEG_X = 144;
-  const SEG_Z = 144;
+export function createBeachOcean(sunDir, renderer, fftOcean, isMobile = false) {
+  const SEG_X = isMobile ? 104 : 144;
+  const SEG_Z = isMobile ? 104 : 144;
   const X_MIN = -155.0;
   const X_MAX = 32.0;
   const Z_MIN = -145.0;
@@ -165,7 +165,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
 
       // Asymmetric shoaling waveform: wide gentle oceanward back, steep pitching shoreward front!
       // sin(ph - skew * sin(ph)) shifts crest shoreward (+d) so front face is steep and spilling.
-      float skew = mix(0.22, 0.54, offshoreBuild * (1.0 - smoothstep(-8.0, 0.0, d)));
+      float skew = mix(0.18, 0.36, offshoreBuild * (1.0 - smoothstep(-8.0, 0.0, d)));
       float skewed1 = ph1 - skew * sin(ph1);
       float raw1 = 0.5 + 0.5 * sin(skewed1);
       float crest1 = pow(raw1, mix(1.35, 2.15, offshoreBuild));
@@ -178,18 +178,18 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
       float amp = clamp(waveAmp, 0.4, 1.5);
       // Passes 37-39: Organic 3D tumbling surf crests with irregular plunging pockets (ZERO uniform ribbons!)
       float alongMod = 0.65 + 0.35 * sin(xz.y * 0.18 + ph1 * 0.5) + 0.22 * cos(xz.y * 0.43 - t * 0.35);
-      float waveLift = (0.10 + 0.56 * shoalEnv) * (crest1 * 0.82 + crest2 * 0.18) * setMod * amp * alongMod;
+      float waveLift = (0.07 + 0.34 * shoalEnv) * (crest1 * 0.82 + crest2 * 0.18) * setMod * amp * alongMod;
 
       float swashPulse = (0.045 + 0.085 * pow(max(0.0, sin(ph1 - 0.55)), 2.2)) * smoothstep(-6.0, 2.5, d) * amp;
       res.height = waveLift + swashPulse;
 
       // Steeper shoreward Gerstner curl pitch for true 3D wave face silhouettes
-      res.horizShift = (0.28 + 0.78 * shoalEnv) * sin(skewed1) * setMod * amp * alongMod;
+      res.horizShift = (0.18 + 0.44 * shoalEnv) * sin(skewed1) * setMod * amp * alongMod;
 
       // Narrow, irregular, pocketed breaking whitewater mask (breaks in organic tumbling heads!)
-      float breakZone = smoothstep(-34.0, -21.0, d) * (1.0 - smoothstep(-2.4, 0.2, d));
-      float frontCrest = pow(clamp(sin(skewed1 + 0.42) * 0.5 + 0.5, 0.0, 1.0), 4.6);
-      float pocketMod = 0.30 + 0.70 * clamp(0.50 + 0.45 * sin(xz.y * 0.14 + d * 0.08) + 0.38 * cos(xz.y * 0.33 - t * 0.28), 0.0, 1.0);
+      float breakZone = smoothstep(-40.0, -24.0, d) * (1.0 - smoothstep(-2.2, 0.4, d));
+      float frontCrest = pow(clamp(sin(skewed1 + 0.06) * 0.5 + 0.5, 0.0, 1.0), 2.8);
+      float pocketMod = 0.44 + 0.56 * clamp(0.55 + 0.42 * sin(xz.y * 0.14 + d * 0.08) + 0.35 * cos(xz.y * 0.33 - t * 0.28), 0.0, 1.0);
       res.breakMask = clamp(frontCrest * breakZone * pocketMod * (0.65 + 0.45 * setMod) * amp, 0.0, 1.0);
 
       // Thin lacy trailing bore wake behind breaking crests
@@ -214,6 +214,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
     uniform float uTime;
     uniform float uTideLevel;
     uniform float uWaveIntensity;
+    uniform float uFoamIntensity;
 
     ${FFT_OCEAN_GLSL}
     ${COASTAL_SURF_GLSL}
@@ -250,9 +251,16 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
       // Combine offshore water level + surf waves + FFT swell
       float oceanY = uTideLevel + surfOut.height + fftY;
 
-      // Thin glassy swash sheet gliding smoothly up the gentle beach ramp
-      float inSwash = smoothstep(-0.35, 0.55, surfOut.distFromEdge);
-      float swashThickness = (0.014 + 0.026 * smoothstep(0.0, 2.6, surfOut.distFromEdge)) * inSwash;
+      // Pass 63: 3D Volumetric Breaking Crest Mound + Raised 3D Swash Foam Pillow Lip!
+      float foamLump = 0.55 + 0.45 * sin(xz.y * 0.65 + uTime * 1.1) * cos(d * 0.85 - uTime * 0.7);
+      float volCrestLift = surfOut.breakMask * (0.20 + 0.22 * foamLump) * clamp(uFoamIntensity, 0.5, 1.5);
+      oceanY += volCrestLift;
+
+      float inSwash = smoothstep(-0.35, 0.45, surfOut.distFromEdge);
+      // Rounded 3D bubbly swash pillow lip (~4-6cm raised foam ridge at leading tide edge!)
+      float lipArch = smoothstep(0.0, 0.08, surfOut.distFromEdge) * (1.0 - smoothstep(0.10, 0.36, surfOut.distFromEdge));
+      float swashLipLift = lipArch * (0.048 + 0.024 * sin(xz.y * 1.4 + uTime * 0.8)) * clamp(uFoamIntensity, 0.5, 1.5);
+      float swashThickness = (0.014 + 0.026 * smoothstep(0.0, 2.6, surfOut.distFromEdge) + swashLipLift) * inSwash;
       float swashY = bedY + swashThickness;
 
       // Smoothly transition from deeper ocean surface to the thin swash lens over the beach
@@ -375,11 +383,11 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
       vec3 horizWarm  = vec3(1.18, 0.82, 0.48);
       vec3 horizCol   = mix(horizCool, horizWarm, pow(sunAz, 1.15) * 0.90);
 
-      vec3 midCool    = vec3(0.35, 0.29, 0.44);
+      vec3 midCool    = vec3(0.52, 0.44, 0.62);
       vec3 midWarm    = vec3(0.88, 0.58, 0.38);
       vec3 midCol     = mix(midCool, midWarm, sunAz * 0.72);
 
-      vec3 zenithCool = vec3(0.18, 0.18, 0.34);
+      vec3 zenithCool = vec3(0.28, 0.30, 0.54);
       vec3 zenithWarm = vec3(0.36, 0.24, 0.27);
       vec3 zenithCol  = mix(zenithCool, zenithWarm, sunAz * 0.48);
 
@@ -500,9 +508,9 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
       vec3 transmittance = exp(-effectivePath * sigmaA);
 
       // True LINEAR HDR tropical water in-scattering (shallow emerald-aqua -> mid turquoise -> offshore pastel-slate)
-      vec3 shallowTurquoise = vec3(0.010, 0.40, 0.355);
-      vec3 midTealAqua      = vec3(0.010, 0.23, 0.255);
-      vec3 deepCoastalTeal  = vec3(0.024, 0.095, 0.145);
+      vec3 shallowTurquoise = vec3(0.036, 0.335, 0.295);
+      vec3 midTealAqua      = vec3(0.038, 0.205, 0.228);
+      vec3 deepCoastalTeal  = vec3(0.048, 0.115, 0.155);
 
       float midBlend  = smoothstep(0.55, 2.4, effectivePath);
       float deepBlend = smoothstep(2.2, 6.0, effectivePath);
@@ -516,7 +524,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
       // Backlit Subsurface Scattering (SSS) glowing emerald-aqua inside thin elevated wave crests!
       float backLight = pow(clamp(dot(V, normalize(-L + N * 0.42)), 0.0, 1.0), 2.4);
       float sssMask = surf.crestThin * (0.55 + 1.15 * backLight) * (1.0 - smoothstep(35.0, 105.0, dist));
-      vec3 sssGlow = vec3(0.020, 0.38, 0.31) * sssMask * 0.72;
+      vec3 sssGlow = vec3(0.038, 0.32, 0.26) * sssMask * 0.56;
 
       vec3 refractedLinear = submergedLinear * transmittance + waterBodyLinear * (1.0 - transmittance) + sssGlow;
 
@@ -619,24 +627,62 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
       float foamDistFade = 1.0 - smoothstep(78.0, 150.0, dist) * 0.36;
       totalFoam *= foamDistFade;
 
-      // Bright luminous sunlit foam shading (creamy warm white #fffbf5 + soft aqua-mauve underside!)
+      // =========================================================================
+      // PASSES 64-66: TRUE 3D VOLUMETRIC SHORE WAVE & TIDE FOAM (4-STEP PARALLAX + BEER-POWDER SSS!)
+      // =========================================================================
       if (totalFoam > 0.005) {
-        float bumpC = nFine.g * 0.55 + nMicro.a * 0.45;
-        float bumpX = texture(uCoastalNoise, flowCoord * 0.95 + fbmWarp * 0.45 + vec2(0.025 - uTime * 0.068, 0.012 * uTime)).g;
-        float bumpZ = texture(uCoastalNoise, flowCoord * 0.95 + fbmWarp * 0.45 + vec2(-uTime * 0.068, 0.025 + 0.012 * uTime)).g;
-        vec3 foamN = normalize(N + vec3((bumpC - bumpX) * 1.65, 0.35, (bumpC - bumpZ) * 1.65));
+        // Foam thickness heightfield: thick tumbling breaking crests (0.34m) + raised swash pillow lip (0.16m) + thin lace (0.04m)
+        float foamHeight = max(layerA * 0.34, max(swashLip * 0.16, layerB * 0.04));
 
-        float foamNoL = clamp(dot(foamN, L) * 0.52 + 0.54, 0.0, 1.0);
-        float crestShade = mix(1.0, 0.72 + 0.28 * foamNoL, layerA * 0.85);
-        float lipRelief  = mix(1.0, 0.88 + 0.16 * foamNoL, swashLip);
+        // 4-step view-ray volumetric parallax march through the 3D bubbly foam layer!
+        vec2 viewDirXZ = normalize(V.xz + vec2(1e-4));
+        vec2 sunDirXZ  = normalize(L.xz + vec2(1e-4));
+        float accumDens = 0.0;
+        float accumSunOd = 0.0;
+        float topRelief = 0.0;
 
-        // Luminous warm sunlit white foam + soft cool-aqua shaded crease (never muddy dark grey!)
-        vec3 foamLitLinear    = vec3(1.14, 1.05, 0.96);
-        vec3 foamShadowLinear = vec3(0.32, 0.40, 0.48);
-        vec3 foamColor = mix(foamShadowLinear, foamLitLinear, smoothstep(0.12, 0.82, foamNoL * crestShade * lipRelief));
-        foamColor += vec3(0.18, 0.11, 0.04) * pow(max(dot(foamN, L), 0.0), 3.0) * layerA;
+        for (int s = 0; s < 4; s++) {
+          float frac = (float(s) + 0.5) * 0.25;
+          vec2 pUv = flowCoord - viewDirXZ * (frac * foamHeight * 0.78);
+          vec4 fS  = texture(uCoastalNoise, pUv * 0.72 + fbmWarp * 0.38 + vec2(-uTime * 0.062, 0.01 * uTime));
+          vec4 fMi = texture(uCoastalNoise, pUv * 2.10 + vec2(-uTime * 0.088, -0.015 * uTime));
+          float layerD = clamp((fS.b * 0.45 + fS.g * 0.35 + fMi.g * 0.20) - (1.0 - frac) * 0.22, 0.0, 1.0);
+          accumDens += layerD * 0.25;
+          if (s == 0) topRelief = fS.g * 0.55 + fMi.a * 0.45;
 
-        float foamOpacity = clamp(max(layerA * 0.96, max(swashLip * 0.96, totalFoam * 0.70)), 0.0, 0.98);
+          vec2 sunUv = pUv + sunDirXZ * (0.28 * foamHeight + 0.06);
+          float sD = texture(uCoastalNoise, sunUv * 0.72 + fbmWarp * 0.38 + vec2(-uTime * 0.062, 0.01 * uTime)).b;
+          accumSunOd += sD * 0.32;
+        }
+
+        // Volumetric micro-bubble normal from high-frequency foam relief
+        float bX = texture(uCoastalNoise, flowCoord * 0.95 + fbmWarp * 0.45 + vec2(0.022 - uTime * 0.068, 0.012 * uTime)).g;
+        float bZ = texture(uCoastalNoise, flowCoord * 0.95 + fbmWarp * 0.45 + vec2(-uTime * 0.068, 0.022 + 0.012 * uTime)).g;
+        vec3 foamN = normalize(N + vec3((topRelief - bX) * 2.4, 0.32, (topRelief - bZ) * 2.4));
+
+        // Beer-Lambert + Powder-Sugar volumetric scattering inside seafoam (matches real sunlit whitewater!)
+        float od = accumSunOd * (0.75 + 1.45 * layerA + 0.85 * swashLip);
+        float beerDirect = exp(-od * 1.15);
+        float beerPowder = (1.0 - exp(-od * 2.4)) * exp(-od * 0.65);
+        float sunLit = clamp(dot(foamN, L) * 0.55 + 0.50, 0.0, 1.0);
+        float volEnergy = clamp((beerDirect * 0.68 + beerPowder * 1.48) * (0.50 + 0.68 * sunLit), 0.18, 1.35);
+
+        // Deep shadowed underside & bubble crevices (cool sea-aqua-lavender) -> sunlit frothy upper billows (warm cream-white)
+        vec3 foamShadowLinear = mix(vec3(0.24, 0.34, 0.42), vec3(0.32, 0.36, 0.46), swashLip);
+        vec3 foamLitLinear    = vec3(1.36, 1.24, 1.12);
+        vec3 foamColor = mix(foamShadowLinear, foamLitLinear, smoothstep(0.12, 0.92, volEnergy));
+
+        // Warm golden-peach backlit forward-scattering through thin airy foam crests!
+        float foamBackScatter = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0);
+        foamColor += vec3(0.26, 0.16, 0.07) * foamBackScatter * (layerA * 0.85 + swashLip * 0.65) * (1.0 - accumDens * 0.35);
+
+        // Crisp wet micro-bubble specular glints catching the golden-hour sun!
+        vec3 fH = normalize(L + V);
+        float bubbleGlint = pow(max(dot(foamN, fH), 0.0), 96.0) * (0.45 + 0.55 * nMicro.a);
+        foamColor += vec3(1.25, 0.96, 0.68) * bubbleGlint * 0.42;
+
+        float volAlpha = clamp(totalFoam * (0.68 + 0.55 * accumDens), 0.0, 1.0);
+        float foamOpacity = clamp(max(layerA * 0.97, max(swashLip * 0.96, volAlpha * 0.78)), 0.0, 0.98);
         waterLinear = mix(waterLinear, foamColor, foamOpacity);
       }
 
@@ -647,7 +693,7 @@ export function createBeachOcean(sunDir, renderer, fftOcean) {
 
       if (distFromEdge < 0.08 && shadowBand > 0.01) {
         vec3 contactShadowCol = vec3(0.06, 0.04, 0.03);
-        float shadowAlpha = shadowBand * 0.45 * (1.0 - finalAlpha) * (1.0 - smoothstep(26.0, 62.0, dist));
+        float shadowAlpha = shadowBand * 0.62 * (1.0 - finalAlpha) * (1.0 - smoothstep(28.0, 66.0, dist));
         waterLinear = mix(contactShadowCol, waterLinear, clamp(finalAlpha / max(finalAlpha + shadowAlpha, 1e-4), 0.0, 1.0));
         finalAlpha = clamp(finalAlpha + shadowAlpha, 0.0, 1.0);
       }
